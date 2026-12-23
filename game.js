@@ -553,8 +553,11 @@
       driftBtn: { x: 162, y: 180, w: 72, h: 28 },
       leftPressure: 86.2,
       rightPressure: 113.5,
+      targetTolerance: 0.4, // Tighter tolerance than System A (0.6 kPa)
+      safeLimit: 112.0,     // Lower safe pressure limit than System A (114.0 kPa)
       stabilized: false,
       equalizing: false,
+      fluxTime: 0,
     },
 
     reset() {
@@ -564,6 +567,7 @@
       this.sysB.rightPressure = 113.5;
       this.sysB.stabilized = false;
       this.sysB.equalizing = false;
+      this.sysB.fluxTime = 0;
     },
 
     getDeltaB() {
@@ -590,9 +594,11 @@
     update(dt, manometerA) {
       if (!this.active || this.complete) return;
       const b = this.sysB;
+      b.fluxTime += dt;
+
       if (b.equalizing) {
         const avg = (b.leftPressure + b.rightPressure) * 0.5;
-        const rate = 2.6 * dt;
+        const rate = 2.4 * dt;
         b.leftPressure += (avg - b.leftPressure) * Math.min(1, rate);
         b.rightPressure += (avg - b.rightPressure) * Math.min(1, rate);
         if (this.getDeltaB() < 0.15) {
@@ -600,8 +606,20 @@
           b.rightPressure = avg;
           b.equalizing = false;
         }
+      } else if (this.getDeltaB() > b.targetTolerance) {
+        // Gentle opposing pressure drift when unbalanced
+        const drift = 0.35 + Math.sin(b.fluxTime * 0.9) * 0.2;
+        if (b.rightPressure > b.leftPressure) {
+          b.rightPressure = Math.min(125, b.rightPressure + drift * dt);
+          b.leftPressure = Math.max(80, b.leftPressure - drift * 0.4 * dt);
+        } else {
+          b.leftPressure = Math.min(125, b.leftPressure + drift * dt);
+          b.rightPressure = Math.max(80, b.rightPressure - drift * 0.4 * dt);
+        }
       }
-      b.stabilized = this.getDeltaB() <= 0.6;
+
+      const bSafe = Math.max(b.leftPressure, b.rightPressure) < b.safeLimit;
+      b.stabilized = this.getDeltaB() <= b.targetTolerance && bSafe;
 
       if (manometerA.stabilized && b.stabilized) {
         this.stableHold += dt;
@@ -1949,7 +1967,15 @@
       ctx.fillText(`B1: ${b.leftPressure.toFixed(1)}  B2: ${b.rightPressure.toFixed(1)}`, b.panel.x + 14, b.panel.y + 42);
       ctx.font = '600 10px ui-monospace, Menlo, monospace';
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(`ΔP: ${diff.toFixed(1)} kPa · ${b.stabilized ? 'BALANCED' : 'UNBALANCED'}`, b.panel.x + 14, b.panel.y + 60);
+      ctx.fillText(`ΔP: ${diff.toFixed(1)} / ≤${b.targetTolerance} · LIM ${b.safeLimit}`, b.panel.x + 14, b.panel.y + 60);
+
+      // Dual stability indicators (A & B)
+      const aOk = Manometer.stabilized;
+      ctx.font = '700 9px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = aOk ? '#38bdf8' : '#fbbf24';
+      ctx.fillText(`SYS A: ${aOk ? 'STABLE' : 'DRIFT'}`, b.panel.x + 14, b.panel.y + 74);
+      ctx.fillStyle = b.stabilized ? '#38bdf8' : '#fbbf24';
+      ctx.fillText(`SYS B: ${b.stabilized ? 'STABLE' : 'DRIFT'}`, b.panel.x + 122, b.panel.y + 74);
 
       // Equalize button
       ctx.fillStyle = b.equalizing ? '#7dd3fc' : 'rgba(14, 165, 233, 0.25)';
