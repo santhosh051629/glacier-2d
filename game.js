@@ -9,7 +9,20 @@
     LOGICAL_HEIGHT: 720,
     MAX_DT: 0.05, // Clamp delta time (seconds) to handle tab switches safely
     SNOW_COUNT: 110,
-    PARALLAX_DRIFT_SPEED: 22, // Subtle automatic camera pan speed (px/s)
+    PARALLAX_DRIFT_SPEED: 8, // Subtle automatic background drift (px/s)
+    PHYSICS: {
+      GRAVITY: 1550,
+      MAX_FALL_SPEED: 880,
+      WALK_SPEED: 205,
+      RUN_SPEED: 330,
+      GROUND_ACCEL: 2200,
+      GROUND_DECEL: 2600,
+      AIR_ACCEL: 1500,
+      AIR_DECEL: 600,
+      JUMP_VELOCITY: -585,
+      COYOTE_TIME: 0.1,
+      JUMP_BUFFER: 0.12,
+    },
     COLORS: {
       skyTop: '#040911',
       skyUpper: '#081626',
@@ -141,6 +154,211 @@
   function wrapX(x, span) {
     return ((x % span) + span) % span;
   }
+
+  /* -------------------------------------------------------------------------
+   * World Collision Surfaces (matches rendered shelves, bridges & platforms)
+   * ---------------------------------------------------------------------- */
+  const World = {
+    // One-way / top-surface platforms with sloped shelf support
+    surfaces: [
+      // Left glacier shelf
+      { x1: 0, x2: 308, y1: 560, y2: 540, type: 'shelf' },
+      // Middle glacier shelf
+      { x1: 490, x2: 696, y1: 542, y2: 528, type: 'shelf' },
+      // Right glacier shelf
+      { x1: 892, x2: 1280, y1: 532, y2: 556, type: 'shelf' },
+      // Ice bridges spanning crevasses
+      { x1: 292, x2: 504, y1: 540, y2: 540, type: 'bridge', sag: 10 },
+      { x1: 682, x2: 908, y1: 528, y2: 528, type: 'bridge', sag: 10 },
+      // Elevated ice platforms
+      { x1: 412, x2: 587, y1: 430, y2: 430, type: 'platform' },
+      { x1: 948, x2: 1108, y1: 418, y2: 418, type: 'platform' },
+    ],
+
+    getSurfaceY(surface, x) {
+      const t = Math.max(0, Math.min(1, (x - surface.x1) / (surface.x2 - surface.x1)));
+      if (surface.type === 'bridge') {
+        const sag = surface.sag || 0;
+        return surface.y1 + 4 * t * (1 - t) * sag;
+      }
+      return surface.y1 + (surface.y2 - surface.y1) * t;
+    },
+  };
+
+  /* -------------------------------------------------------------------------
+   * Playable Alpine Explorer Character
+   * ---------------------------------------------------------------------- */
+  const Player = {
+    x: 165,
+    y: 554,
+    vx: 0,
+    vy: 0,
+    width: 26,
+    height: 52,
+    facing: 1, // 1 = right, -1 = left
+    grounded: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    landTimer: 0,
+    animState: 'idle', // idle | walk | run | jump | fall | land
+    animTime: 0,
+    scarfWave: 0,
+    puffs: [],
+
+    reset() {
+      this.x = 165;
+      this.y = 554;
+      this.vx = 0;
+      this.vy = 0;
+      this.facing = 1;
+      this.grounded = true;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+      this.landTimer = 0;
+      this.animState = 'idle';
+      this.animTime = 0;
+      this.puffs = [];
+    },
+
+    update(dt, input) {
+      const p = CONFIG.PHYSICS;
+      const moveAxis = input.getHorizontalAxis();
+      const sprinting = input.isSprinting();
+      const targetSpeed = moveAxis * (sprinting ? p.RUN_SPEED : p.WALK_SPEED);
+
+      // Smooth horizontal acceleration & deceleration
+      const accel = this.grounded
+        ? (moveAxis !== 0 ? p.GROUND_ACCEL : p.GROUND_DECEL)
+        : (moveAxis !== 0 ? p.AIR_ACCEL : p.AIR_DECEL);
+
+      if (this.vx < targetSpeed) {
+        this.vx = Math.min(targetSpeed, this.vx + accel * dt);
+      } else if (this.vx > targetSpeed) {
+        this.vx = Math.max(targetSpeed, this.vx - accel * dt);
+      }
+
+      if (moveAxis !== 0) {
+        this.facing = moveAxis;
+      }
+
+      // Coyote time & jump buffering for responsive jumping
+      if (this.grounded) {
+        this.coyoteTimer = p.COYOTE_TIME;
+      } else {
+        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      }
+
+      if (input.consumeJumpPressed()) {
+        this.jumpBufferTimer = p.JUMP_BUFFER;
+      } else {
+        this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+      }
+
+      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+        this.vy = p.JUMP_VELOCITY;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.jumpBufferTimer = 0;
+        this.landTimer = 0;
+        this.spawnPuffs(4, 1.0);
+      }
+
+      // Gravity
+      const prevY = this.y;
+      const wasGrounded = this.grounded;
+      this.vy = Math.min(p.MAX_FALL_SPEED, this.vy + p.GRAVITY * dt);
+
+      // Integrate position
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+
+      // Keep player inside horizontal world bounds
+      const halfW = this.width / 2;
+      if (this.x < halfW) {
+        this.x = halfW;
+        if (this.vx < 0) this.vx = 0;
+      } else if (this.x > CONFIG.LOGICAL_WIDTH - halfW) {
+        this.x = CONFIG.LOGICAL_WIDTH - halfW;
+        if (this.vx > 0) this.vx = 0;
+      }
+
+      // Collision detection against ice shelves, bridges & platforms
+      this.grounded = false;
+      if (this.vy >= 0) {
+        let bestY = Infinity;
+        for (const surface of World.surfaces) {
+          if (this.x + halfW * 0.6 >= surface.x1 && this.x - halfW * 0.6 <= surface.x2) {
+            const surfY = World.getSurfaceY(surface, this.x);
+            const snapTolerance = wasGrounded ? 16 : 6;
+            if (prevY <= surfY + snapTolerance && this.y >= surfY - 2 && surfY < bestY) {
+              bestY = surfY;
+            }
+          }
+        }
+        if (bestY < Infinity) {
+          const impactSpeed = this.vy;
+          this.y = bestY;
+          this.vy = 0;
+          this.grounded = true;
+          if (!wasGrounded && impactSpeed > 180) {
+            this.landTimer = 0.16;
+            this.spawnPuffs(6, Math.min(1.5, impactSpeed / 400));
+          }
+        }
+      }
+
+      // Respawn if explorer slips into a deep crevasse
+      if (this.y > CONFIG.LOGICAL_HEIGHT + 80) {
+        this.reset();
+        this.spawnPuffs(6, 1.0);
+      }
+
+      // Animation state machine
+      this.landTimer = Math.max(0, this.landTimer - dt);
+      const absSpeed = Math.abs(this.vx);
+
+      if (!this.grounded) {
+        this.animState = this.vy < -20 ? 'jump' : 'fall';
+      } else if (this.landTimer > 0) {
+        this.animState = 'land';
+      } else if (absSpeed > 240) {
+        this.animState = 'run';
+      } else if (absSpeed > 18) {
+        this.animState = 'walk';
+      } else {
+        this.animState = 'idle';
+      }
+
+      const animSpeed = this.animState === 'run' ? 12 : this.animState === 'walk' ? 7.5 : 3.2;
+      this.animTime += dt * animSpeed;
+      this.scarfWave += dt * (4 + absSpeed * 0.03);
+
+      // Update landing/jump snow puffs
+      for (let i = this.puffs.length - 1; i >= 0; i -= 1) {
+        const pf = this.puffs[i];
+        pf.x += pf.vx * dt;
+        pf.y += pf.vy * dt;
+        pf.vy += 120 * dt;
+        pf.life -= dt;
+        if (pf.life <= 0) this.puffs.splice(i, 1);
+      }
+    },
+
+    spawnPuffs(count, intensity) {
+      for (let i = 0; i < count; i += 1) {
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        this.puffs.push({
+          x: this.x + (Math.random() - 0.5) * 14,
+          y: this.y - 2,
+          vx: dir * (25 + Math.random() * 55) * intensity,
+          vy: -(30 + Math.random() * 55) * intensity,
+          r: 2 + Math.random() * 3,
+          life: 0.25 + Math.random() * 0.22,
+          maxLife: 0.47,
+        });
+      }
+    },
+  };
 
   /* -------------------------------------------------------------------------
    * Environment (Procedural Alpine Icefield Data & Update)
@@ -339,7 +557,12 @@
       this.drawIcePlatform(ctx, 412, 430, 175, 28);
       this.drawIcePlatform(ctx, 948, 418, 160, 26);
 
-      // 7. Spindrift mist & multi-depth atmospheric snow particles
+      // 7. Playable alpine explorer character
+      if (state !== GameState.START) {
+        this.drawPlayer(ctx, Player);
+      }
+
+      // 8. Spindrift mist & multi-depth atmospheric snow particles
       this.drawSpindrift(ctx, env.spindrift);
       this.drawSnow(ctx, env.snowParticles);
 
@@ -347,6 +570,171 @@
         this.drawPlayingHint(ctx, w, h);
       }
 
+      ctx.restore();
+    },
+
+    drawPlayer(ctx, player) {
+      // Draw snow puffs behind feet
+      for (const pf of player.puffs) {
+        const alpha = Math.max(0, pf.life / pf.maxLife) * 0.7;
+        ctx.beginPath();
+        ctx.arc(pf.x, pf.y, pf.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(224, 242, 254, ${alpha})`;
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.translate(player.x, player.y);
+
+      // Subtle grounded shadow
+      if (player.grounded) {
+        ctx.fillStyle = 'rgba(2, 7, 13, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(0, 1, 14, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.scale(player.facing, 1);
+
+      // Pose parameters per animation state
+      const t = player.animTime;
+      let bob = 0;
+      let lean = 0;
+      let legA = 0;
+      let legB = 0;
+      let armA = 0;
+      let armB = 0;
+      let squashX = 1;
+      let squashY = 1;
+
+      switch (player.animState) {
+        case 'idle':
+          bob = Math.sin(t) * 1.4;
+          armA = Math.sin(t * 0.8) * 0.06;
+          armB = -armA;
+          break;
+        case 'walk':
+          bob = Math.abs(Math.sin(t)) * -3.5;
+          lean = 0.08;
+          legA = Math.sin(t) * 0.45;
+          legB = -legA;
+          armA = -Math.sin(t) * 0.38;
+          armB = -armA;
+          break;
+        case 'run':
+          bob = Math.abs(Math.sin(t)) * -5.5;
+          lean = 0.22;
+          legA = Math.sin(t) * 0.72;
+          legB = -legA;
+          armA = -Math.sin(t) * 0.68;
+          armB = -armA;
+          break;
+        case 'jump':
+          lean = 0.14;
+          legA = -0.45;
+          legB = 0.25;
+          armA = -0.85;
+          armB = -0.35;
+          squashX = 0.92;
+          squashY = 1.08;
+          break;
+        case 'fall':
+          lean = -0.06;
+          legA = 0.25;
+          legB = -0.35;
+          armA = -1.1;
+          armB = 0.45;
+          squashX = 0.95;
+          squashY = 1.05;
+          break;
+        case 'land':
+          bob = 5;
+          lean = 0.16;
+          legA = -0.25;
+          legB = 0.25;
+          armA = 0.35;
+          armB = -0.25;
+          squashX = 1.12;
+          squashY = 0.88;
+          break;
+        default:
+          break;
+      }
+
+      ctx.scale(squashX, squashY);
+      ctx.translate(0, bob);
+      ctx.rotate(lean);
+
+      // Flowing icy-cyan scarf (trails behind)
+      const wave = Math.sin(player.scarfWave) * 5;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-2, -33);
+      ctx.quadraticCurveTo(-14, -30 + wave * 0.5, -24 - Math.abs(player.vx) * 0.03, -24 + wave);
+      ctx.stroke();
+
+      // Back leg
+      this.drawLimb(ctx, -2, -18, legB, 16, '#0f172a', '#1e293b');
+      // Back arm
+      this.drawLimb(ctx, -1, -30, armB, 14, '#0c4a6e', '#e0f2fe');
+
+      // Expedition backpack
+      ctx.fillStyle = '#0f2942';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(-14, -33, 10, 18, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Parka torso
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.roundRect(-7, -34, 15, 20, 5);
+      ctx.fill();
+
+      // Parka ice trim stripe
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-7, -19, 15, 3);
+
+      // Front leg
+      this.drawLimb(ctx, 2, -18, legA, 16, '#1e293b', '#334155');
+      // Front arm
+      this.drawLimb(ctx, 2, -30, armA, 14, '#38bdf8', '#e0f2fe');
+
+      // Head & insulated hood
+      ctx.fillStyle = '#0c4a6e';
+      ctx.beginPath();
+      ctx.arc(1, -41, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glowing alpine visor goggles
+      ctx.fillStyle = '#bae6fd';
+      ctx.beginPath();
+      ctx.roundRect(1, -44, 9, 5, 2);
+      ctx.fill();
+
+      ctx.restore();
+    },
+
+    drawLimb(ctx, x, y, angle, length, limbColor, bootColor) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.strokeStyle = limbColor;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, length);
+      ctx.stroke();
+
+      ctx.fillStyle = bootColor;
+      ctx.beginPath();
+      ctx.arc(1, length + 1, 2.8, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     },
 
@@ -754,7 +1142,7 @@
       ctx.textBaseline = 'middle';
       ctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = CONFIG.COLORS.hudText;
-      ctx.fillText('Use A / D or ← / → to pan parallax layers', w / 2, h - 24);
+      ctx.fillText('A / D or ← / → to move  ·  Shift to run  ·  Space to jump', w / 2, h - 24);
       ctx.restore();
     },
   };
@@ -764,6 +1152,7 @@
    * ---------------------------------------------------------------------- */
   const Input = {
     keys: new Set(),
+    jumpQueued: false,
 
     init(actions) {
       document.getElementById('start-btn').addEventListener('click', actions.start);
@@ -772,7 +1161,9 @@
       document.getElementById('menu-btn').addEventListener('click', actions.returnToMenu);
 
       window.addEventListener('keydown', (event) => {
-        this.keys.add(event.key.toLowerCase());
+        const key = event.key.toLowerCase();
+        const isRepeat = event.repeat;
+        this.keys.add(key);
 
         if (StateManager.is(GameState.START)) {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -782,7 +1173,13 @@
           return;
         }
 
-        if (event.key === 'Escape' || event.key.toLowerCase() === 'p') {
+        if (event.key === ' ' && StateManager.is(GameState.PLAYING)) {
+          event.preventDefault();
+          if (!isRepeat) this.jumpQueued = true;
+          return;
+        }
+
+        if (event.key === 'Escape' || key === 'p') {
           if (StateManager.is(GameState.PLAYING) || StateManager.is(GameState.PAUSED)) {
             event.preventDefault();
             actions.togglePause();
@@ -795,11 +1192,23 @@
       });
     },
 
-    getHorizontalPan() {
+    getHorizontalAxis() {
       let axis = 0;
       if (this.keys.has('arrowleft') || this.keys.has('a')) axis -= 1;
       if (this.keys.has('arrowright') || this.keys.has('d')) axis += 1;
       return axis;
+    },
+
+    isSprinting() {
+      return this.keys.has('shift');
+    },
+
+    consumeJumpPressed() {
+      if (this.jumpQueued) {
+        this.jumpQueued = false;
+        return true;
+      }
+      return false;
     },
   };
 
@@ -870,12 +1279,14 @@
 
     update(dt) {
       if (!StateManager.is(GameState.PAUSED)) {
-        const pan = StateManager.is(GameState.PLAYING) ? Input.getHorizontalPan() : 0;
+        const pan = StateManager.is(GameState.PLAYING) ? Player.vx / 260 : 0;
         Environment.update(dt, pan);
       }
 
       if (StateManager.is(GameState.PLAYING)) {
-        // Gameplay update systems will plug in here.
+        Player.update(dt, Input);
+        // Tie altitude readout loosely to explorer height on the icefield
+        this.telemetry.altitude = Math.max(0, 560 - Player.y);
         HUD.updateTelemetry(this.telemetry);
       }
     },
