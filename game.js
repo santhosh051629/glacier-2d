@@ -207,6 +207,36 @@
       ];
     },
 
+    initLevel2() {
+      this.surfaces = [
+        // Lower lane shelves with wider crevasses & narrow bridges
+        { x1: 0, x2: 240, y1: 565, y2: 552, type: 'shelf', slippery: false },
+        { x1: 235, x2: 430, y1: 552, y2: 552, type: 'bridge', sag: 12, slippery: true },
+        { x1: 420, x2: 545, y1: 552, y2: 544, type: 'shelf', slippery: true },
+        { x1: 540, x2: 745, y1: 544, y2: 544, type: 'bridge', sag: 14, slippery: false },
+        { x1: 735, x2: 880, y1: 544, y2: 540, type: 'shelf', slippery: true },
+        { x1: 875, x2: 1055, y1: 540, y2: 540, type: 'bridge', sag: 10, slippery: true },
+        { x1: 1045, x2: 1280, y1: 540, y2: 558, type: 'shelf', slippery: false },
+
+        // Upper ridge lane (dangerous narrow ice platforms)
+        { x1: 120, x2: 210, y1: 428, y2: 428, type: 'static', h: 20, slippery: true },
+        {
+          x1: 270, x2: 365, y1: 362, y2: 362,
+          baseX1: 270, baseY1: 362, w: 95, h: 20,
+          type: 'floating', ampX: 38, ampY: 14, speed: 1.75, phase: 0.4,
+          dx: 0, dy: 0, slippery: true,
+        },
+        {
+          x1: 445, x2: 535, y1: 328, y2: 328,
+          baseY1: 328, w: 90, h: 20,
+          type: 'falling', state: 'idle', timer: 0, vy: 0, shakeX: 0,
+          dx: 0, dy: 0, slippery: false,
+        },
+        { x1: 615, x2: 710, y1: 300, y2: 300, type: 'static', h: 20, slippery: true },
+        { x1: 785, x2: 890, y1: 365, y2: 365, type: 'static', h: 20, slippery: false },
+      ];
+    },
+
     update(dt) {
       this.time += dt;
 
@@ -506,6 +536,106 @@
       }
     },
   };
+
+  /* -------------------------------------------------------------------------
+   * Level Manager (Level 1 intact, Level 2: Split Icefield Complex)
+   * ---------------------------------------------------------------------- */
+  const Level2 = {
+    name: 'SPLIT ICEFIELD COMPLEX',
+    active: false,
+    cornicesEnabled: true,
+    complete: false,
+    stableHold: 0,
+    // Second compact manometer assembly (System B)
+    sysB: {
+      panel: { x: 24, y: 108, w: 224, h: 112 },
+      eqBtn: { x: 38, y: 180, w: 116, h: 28 },
+      driftBtn: { x: 162, y: 180, w: 72, h: 28 },
+      leftPressure: 86.2,
+      rightPressure: 113.5,
+      stabilized: false,
+      equalizing: false,
+    },
+
+    reset() {
+      this.complete = false;
+      this.stableHold = 0;
+      this.sysB.leftPressure = 86.2;
+      this.sysB.rightPressure = 113.5;
+      this.sysB.stabilized = false;
+      this.sysB.equalizing = false;
+    },
+
+    getDeltaB() {
+      return Math.abs(this.sysB.leftPressure - this.sysB.rightPressure);
+    },
+
+    handlePointerDown(x, y) {
+      if (!this.active || this.complete) return false;
+      const b = this.sysB;
+      if (Manometer.hitTest(b.eqBtn, x, y)) {
+        b.equalizing = !b.equalizing;
+        return true;
+      }
+      if (Manometer.hitTest(b.driftBtn, x, y)) {
+        b.leftPressure = 84 + Math.random() * 14;
+        b.rightPressure = 108 + Math.random() * 10;
+        b.equalizing = false;
+        b.stabilized = false;
+        return true;
+      }
+      return false;
+    },
+
+    update(dt, manometerA) {
+      if (!this.active || this.complete) return;
+      const b = this.sysB;
+      if (b.equalizing) {
+        const avg = (b.leftPressure + b.rightPressure) * 0.5;
+        const rate = 2.6 * dt;
+        b.leftPressure += (avg - b.leftPressure) * Math.min(1, rate);
+        b.rightPressure += (avg - b.rightPressure) * Math.min(1, rate);
+        if (this.getDeltaB() < 0.15) {
+          b.leftPressure = avg;
+          b.rightPressure = avg;
+          b.equalizing = false;
+        }
+      }
+      b.stabilized = this.getDeltaB() <= 0.6;
+
+      if (manometerA.stabilized && b.stabilized) {
+        this.stableHold += dt;
+        if (this.stableHold >= 1.2) {
+          this.complete = true;
+          Level1.spawnCelebration(manometerA);
+        }
+      } else {
+        this.stableHold = 0;
+      }
+    },
+  };
+
+  function loadLevel(num) {
+    Manometer.reset();
+    Tanks.reset();
+    Cornices.reset();
+    Spotlight.reset();
+    Player.reset();
+    Level1.reset();
+    Level2.reset();
+
+    if (num === 2) {
+      Level1.active = false;
+      Level1.cornicesEnabled = true;
+      Level2.active = true;
+      World.initLevel2();
+    } else {
+      Level1.active = true;
+      Level1.cornicesEnabled = false;
+      Level2.active = false;
+      World.init();
+    }
+  }
 
   /* -------------------------------------------------------------------------
    * Level 1: Glacier Training Chamber (Guided Tutorial)
@@ -1341,9 +1471,12 @@
         this.drawPlayer(ctx, Player);
       }
 
-      // 8. Interactive U-Tube Manometer Assembly
+      // 8. Interactive U-Tube Manometer Assembly (+ System B in Level 2)
       if (state === GameState.PLAYING) {
         this.drawManometer(ctx, Manometer);
+        if (Level2.active) {
+          this.drawManometerB(ctx, Level2.sysB);
+        }
       }
 
       // 9. Spindrift mist & multi-depth atmospheric snow particles
@@ -1361,11 +1494,14 @@
         if (Level1.active) {
           this.drawTutorialBanner(ctx, w, Level1);
         }
-        if (Tanks.blowoutActive && !Level1.complete) {
+        if (Tanks.blowoutActive && !Level1.complete && !Level2.complete) {
           this.drawBlowoutBanner(ctx, w, Tanks.blowoutTimer);
         }
         if (Level1.complete) {
           this.drawLevelCompleteBanner(ctx, w, h);
+        }
+        if (Level2.active && Level2.complete) {
+          this.drawLevel2CompleteBanner(ctx, w, h);
         }
       }
 
@@ -1787,7 +1923,90 @@
 
       ctx.font = '600 12px ui-monospace, Menlo, monospace';
       ctx.fillStyle = '#94a3b8';
-      ctx.fillText('Press Enter or Space to replay', w * 0.5, h * 0.5 + 56);
+      ctx.fillText('Press Enter or Space for Level 2: Split Icefield Complex', w * 0.5, h * 0.5 + 56);
+      ctx.restore();
+    },
+
+    drawManometerB(ctx, b) {
+      const diff = Math.abs(b.leftPressure - b.rightPressure);
+      ctx.save();
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.86)';
+      ctx.strokeStyle = b.stabilized ? 'rgba(56, 189, 248, 0.72)' : 'rgba(251, 191, 36, 0.45)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(b.panel.x, b.panel.y, b.panel.w, b.panel.h, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText('MANOMETER B · SYSTEM 2', b.panel.x + 14, b.panel.y + 18);
+
+      ctx.font = '700 12px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = b.stabilized ? '#38bdf8' : '#fbbf24';
+      ctx.fillText(`B1: ${b.leftPressure.toFixed(1)}  B2: ${b.rightPressure.toFixed(1)}`, b.panel.x + 14, b.panel.y + 42);
+      ctx.font = '600 10px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(`ΔP: ${diff.toFixed(1)} kPa · ${b.stabilized ? 'BALANCED' : 'UNBALANCED'}`, b.panel.x + 14, b.panel.y + 60);
+
+      // Equalize button
+      ctx.fillStyle = b.equalizing ? '#7dd3fc' : 'rgba(14, 165, 233, 0.25)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.roundRect(b.eqBtn.x, b.eqBtn.y, b.eqBtn.w, b.eqBtn.h, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = b.equalizing ? '#04101c' : '#e0f2fe';
+      ctx.fillText(b.equalizing ? 'EQUALIZING' : 'EQUALIZE B', b.eqBtn.x + b.eqBtn.w * 0.5, b.eqBtn.y + b.eqBtn.h * 0.5 + 0.5);
+
+      // Drift button
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.32)';
+      ctx.beginPath();
+      ctx.roundRect(b.driftBtn.x, b.driftBtn.y, b.driftBtn.w, b.driftBtn.h, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('DRIFT', b.driftBtn.x + b.driftBtn.w * 0.5, b.driftBtn.y + b.driftBtn.h * 0.5 + 0.5);
+      ctx.restore();
+    },
+
+    drawLevel2CompleteBanner(ctx, w, h) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(4, 12, 22, 0.72)';
+      ctx.fillRect(0, 0, w, h);
+      for (const sp of Level1.celebrationParticles) {
+        const alpha = Math.max(0, sp.life / sp.maxLife);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(125, 211, 252, ${alpha})`;
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.94)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.5 - 240, h * 0.5 - 82, 480, 164, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(Level2.name, w * 0.5, h * 0.5 - 46);
+      ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillText('LEVEL 2 COMPLETE', w * 0.5, h * 0.5 - 8);
+      ctx.font = '500 14px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText('Both manometer systems are balanced and stabilized.', w * 0.5, h * 0.5 + 26);
+      ctx.font = '600 12px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('Press Enter to replay Level 2  ·  Press 1 for Level 1', w * 0.5, h * 0.5 + 56);
       ctx.restore();
     },
 
@@ -2257,10 +2476,18 @@
 
     drawSky(ctx, w, h) {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, CONFIG.COLORS.skyTop);
-      grad.addColorStop(0.28, CONFIG.COLORS.skyUpper);
-      grad.addColorStop(0.62, CONFIG.COLORS.skyMid);
-      grad.addColorStop(1, CONFIG.COLORS.skyHorizon);
+      if (Level2.active) {
+        // Visually distinct colder twilight-indigo alpine palette for Level 2
+        grad.addColorStop(0, '#070614');
+        grad.addColorStop(0.32, '#0e1633');
+        grad.addColorStop(0.66, '#142c4c');
+        grad.addColorStop(1, '#1e4e6e');
+      } else {
+        grad.addColorStop(0, CONFIG.COLORS.skyTop);
+        grad.addColorStop(0.28, CONFIG.COLORS.skyUpper);
+        grad.addColorStop(0.62, CONFIG.COLORS.skyMid);
+        grad.addColorStop(1, CONFIG.COLORS.skyHorizon);
+      }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
@@ -2741,14 +2968,21 @@
         if (StateManager.is(GameState.PLAYING) && Level1.complete) {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            Manometer.reset();
-            Tanks.reset();
-            Cornices.reset();
-            Spotlight.reset();
-            World.resetDynamic();
-            Player.reset();
-            Level1.reset();
+            loadLevel(2);
           }
+          return;
+        }
+
+        if (StateManager.is(GameState.PLAYING) && Level2.active && Level2.complete) {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            loadLevel(2);
+          }
+          return;
+        }
+
+        if (StateManager.is(GameState.PLAYING) && (key === '1' || key === '2')) {
+          loadLevel(key === '2' ? 2 : 1);
           return;
         }
 
@@ -2788,6 +3022,7 @@
       canvas.addEventListener('pointerdown', (event) => {
         if (!StateManager.is(GameState.PLAYING)) return;
         const pt = toLogical(event);
+        if (Level2.handlePointerDown(pt.x, pt.y)) return;
         Manometer.handlePointerDown(pt.x, pt.y);
       });
 
@@ -2916,12 +3151,15 @@
         Tanks.update(dt, Manometer);
         Spotlight.update(dt, Player, Manometer);
         Level1.update(dt, Player, Manometer);
+        Level2.update(dt, Manometer);
         HUD.updateTelemetry({
           pressureA: Manometer.leftPressure,
           pressureB: Manometer.rightPressure,
-          balanced: Manometer.stabilized,
+          balanced: Level2.active ? (Manometer.stabilized && Level2.sysB.stabilized) : Manometer.stabilized,
           stability: Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2)),
-          objective: Level1.complete ? 'COMPLETE' : `${Level1.step + 1} / 5`,
+          objective: Level2.active
+            ? (Level2.complete ? 'L2 DONE' : `L2 · ${((Manometer.stabilized ? 1 : 0) + (Level2.sysB.stabilized ? 1 : 0))}/2`)
+            : (Level1.complete ? 'COMPLETE' : `${Level1.step + 1} / 5`),
         });
       }
     },
