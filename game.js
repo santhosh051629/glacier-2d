@@ -501,6 +501,65 @@
   };
 
   /* -------------------------------------------------------------------------
+   * Rotating Spotlight Visibility System
+   * ---------------------------------------------------------------------- */
+  const Spotlight = {
+    originX: CONFIG.LOGICAL_WIDTH * 0.5,
+    originY: -35,
+    angle: Math.PI * 0.5, // Downward center
+    halfAngle: 0.24,      // ~27° cone width
+    radius: 940,
+    sweepTime: 0,
+    sweepSpeed: 0.58,     // Smooth continuous sweep speed
+    maxSweep: 0.62,       // Sweep range left/right from vertical
+    playerVisible: true,
+    manometerVisible: true,
+
+    reset() {
+      this.sweepTime = 0;
+      this.angle = Math.PI * 0.5;
+      this.playerVisible = true;
+      this.manometerVisible = true;
+    },
+
+    update(dt, player, manometer) {
+      this.sweepTime += dt * this.sweepSpeed;
+      this.angle = Math.PI * 0.5 + Math.sin(this.sweepTime) * this.maxSweep;
+
+      // Player visibility detection
+      this.playerVisible = this.isPointVisible(player.x, player.y - player.height * 0.5);
+
+      // Manometer visibility detection
+      const mcx = manometer.panel.x + manometer.panel.w * 0.5;
+      const mcy = manometer.panel.y + manometer.panel.h * 0.5;
+      this.manometerVisible = this.isPointVisible(mcx, mcy);
+    },
+
+    isPointVisible(px, py) {
+      const dx = px - this.originX;
+      const dy = py - this.originY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > this.radius) return false;
+
+      let diff = Math.atan2(dy, dx) - this.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      return Math.abs(diff) <= this.halfAngle * 1.05;
+    },
+
+    getConePoints() {
+      const a1 = this.angle - this.halfAngle;
+      const a2 = this.angle + this.halfAngle;
+      return {
+        x1: this.originX + Math.cos(a1) * this.radius,
+        y1: this.originY + Math.sin(a1) * this.radius,
+        x2: this.originX + Math.cos(a2) * this.radius,
+        y2: this.originY + Math.sin(a2) * this.radius,
+      };
+    },
+  };
+
+  /* -------------------------------------------------------------------------
    * Linked Pressure Tanks System (synced with Manometer)
    * ---------------------------------------------------------------------- */
   const Tanks = {
@@ -1014,6 +1073,12 @@
       this.drawSpindrift(ctx, env.spindrift);
       this.drawSnow(ctx, env.snowParticles);
 
+      // 10. Rotating spotlight darkness overlay & illuminated cone (PLAYING state)
+      if (state === GameState.PLAYING) {
+        this.drawSpotlightOverlay(ctx, w, h, Spotlight, env.snowParticles);
+        this.drawVisibilityStatus(ctx, Spotlight);
+      }
+
       if (state === GameState.PLAYING) {
         this.drawPlayingHint(ctx, w, h);
         if (Tanks.blowoutActive) {
@@ -1201,6 +1266,86 @@
       ctx.font = '700 14px ui-monospace, Menlo, monospace';
       ctx.fillStyle = '#fef2f2';
       ctx.fillText(`⚠ BLOWOUT IN ${timer.toFixed(1)}s — EQUALIZE!`, w * 0.5, 75);
+      ctx.restore();
+    },
+
+    drawSpotlightOverlay(ctx, w, h, spot, snowParticles) {
+      const { x1, y1, x2, y2 } = spot.getConePoints();
+
+      // 1. Dark ambient shadow outside the spotlight cone (using evenodd clip)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      ctx.moveTo(spot.originX, spot.originY);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(2, 7, 15, 0.72)';
+      ctx.fill('evenodd');
+      ctx.restore();
+
+      // 2. Clipped volumetric beam & glowing illuminated snow particles
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(spot.originX, spot.originY);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.clip();
+
+      const beamGrad = ctx.createRadialGradient(
+        spot.originX,
+        spot.originY,
+        20,
+        spot.originX,
+        spot.originY,
+        spot.radius
+      );
+      beamGrad.addColorStop(0, 'rgba(224, 242, 254, 0.34)');
+      beamGrad.addColorStop(0.45, 'rgba(125, 211, 252, 0.14)');
+      beamGrad.addColorStop(1, 'rgba(56, 189, 248, 0.02)');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Glowing snow particles caught inside the beam
+      for (const p of snowParticles) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 1.45, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(240, 249, 255, ${Math.min(1, p.alpha + 0.35)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Soft feathered cone edge highlight
+      ctx.save();
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.18)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(spot.originX, spot.originY);
+      ctx.lineTo(x1, y1);
+      ctx.moveTo(spot.originX, spot.originY);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.restore();
+    },
+
+    drawVisibilityStatus(ctx, spot) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.72)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(18, 66, 238, 30, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 10px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = spot.playerVisible ? '#7dd3fc' : '#64748b';
+      ctx.fillText(`PLAYER ${spot.playerVisible ? '● LIT' : '○ DIM'}`, 30, 81);
+      ctx.fillStyle = spot.manometerVisible ? '#7dd3fc' : '#64748b';
+      ctx.fillText(`GAUGE ${spot.manometerVisible ? '● LIT' : '○ DIM'}`, 134, 81);
       ctx.restore();
     },
 
@@ -2228,6 +2373,7 @@
           if (StateManager.is(GameState.GAME_OVER)) {
             Manometer.reset();
             Tanks.reset();
+            Spotlight.reset();
             World.resetDynamic();
             Player.reset();
           }
@@ -2283,6 +2429,7 @@
         Player.update(dt, Input);
         Manometer.update(dt, Player);
         Tanks.update(dt, Manometer);
+        Spotlight.update(dt, Player, Manometer);
         this.telemetry.altitude = Math.max(0, 560 - Player.y);
         this.telemetry.pressure = Manometer.getAveragePressure();
         this.telemetry.integrity = Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2));
