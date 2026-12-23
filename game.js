@@ -1584,10 +1584,10 @@ const Renderer = {
       this.canvas.width = pixelWidth;
       this.canvas.height = pixelHeight;
     }
-    // Keep the 16:9 logical world proportional on every display.
-    this.scaleX = pixelWidth / CONFIG.LOGICAL_WIDTH;
-    this.scaleY = pixelHeight / CONFIG.LOGICAL_HEIGHT;
-    this.scale = Math.min(this.scaleX, this.scaleY);
+    // Uniform scaling preserves the original artwork aspect ratio.
+    this.scale = Math.min(pixelWidth / CONFIG.LOGICAL_WIDTH, pixelHeight / CONFIG.LOGICAL_HEIGHT);
+    this.offsetX = (pixelWidth - CONFIG.LOGICAL_WIDTH * this.scale) * 0.5;
+    this.offsetY = (pixelHeight - CONFIG.LOGICAL_HEIGHT * this.scale) * 0.5;
   },
 
   render(env, state) {
@@ -1596,7 +1596,7 @@ const Renderer = {
     const h = CONFIG.LOGICAL_HEIGHT;
 
     ctx.save();
-    ctx.setTransform(this.scaleX || this.scale, 0, 0, this.scaleY || this.scale, 0, 0);
+    ctx.setTransform(this.scale, 0, 0, this.scale, this.offsetX || 0, this.offsetY || 0);
 
     // 1. Sky, stars & subtle glacial aurora
     this.drawSky(ctx, w, h);
@@ -3196,6 +3196,21 @@ const Input = {
     });
 
     // Pointer-based controls work with touch, pen and mouse without scrolling the page.
+    document.querySelectorAll('[data-valve-system]').forEach((button) => {
+      button.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        if (!StateManager.is(GameState.PLAYING)) return;
+        Sound.ensureContext();
+        if (button.dataset.valveSystem === 'a') {
+          Manometer.toggleEqualize();
+        } else if (button.dataset.valveSystem === 'b' && Level2.active && !Level2.complete) {
+          Level2.sysB.equalizing = !Level2.sysB.equalizing;
+          Level2.sysB.stabilized = false;
+          Sound.playValve();
+        }
+      });
+    });
+
     document.querySelectorAll('[data-game-key]').forEach((button) => {
       const key = button.dataset.gameKey;
       const press = (event) => {
@@ -3228,6 +3243,9 @@ const Input = {
     window.addEventListener('keydown', (event) => {
       const key = event.key.toLowerCase();
       const isRepeat = event.repeat;
+      if (StateManager.is(GameState.PLAYING) && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(key)) {
+        event.preventDefault();
+      }
       this.keys.add(key);
 
       if (StateManager.is(GameState.START) || StateManager.is(GameState.GAME_OVER)) {
@@ -3292,9 +3310,11 @@ const Input = {
     const canvas = Renderer.canvas;
     const toLogical = (event) => {
       const rect = canvas.getBoundingClientRect();
+      const pixelX = (event.clientX - rect.left) * (canvas.width / rect.width);
+      const pixelY = (event.clientY - rect.top) * (canvas.height / rect.height);
       return {
-        x: ((event.clientX - rect.left) / rect.width) * CONFIG.LOGICAL_WIDTH,
-        y: ((event.clientY - rect.top) / rect.height) * CONFIG.LOGICAL_HEIGHT,
+        x: (pixelX - (Renderer.offsetX || 0)) / Renderer.scale,
+        y: (pixelY - (Renderer.offsetY || 0)) / Renderer.scale,
       };
     };
 
@@ -3370,15 +3390,9 @@ const Game = {
 
     Input.init({
       start: () => {
-        if (StateManager.is(GameState.GAME_OVER)) {
-          Manometer.reset();
-          Tanks.reset();
-          Cornices.reset();
-          Spotlight.reset();
-          World.resetDynamic();
-          Player.reset();
-          Level1.reset();
-        }
+        // Every fresh start returns to a clean Level 1 state; keyboard restart
+        // after a loss restarts the level that was being played.
+        loadLevel(StateManager.is(GameState.GAME_OVER) && Level2.active ? 2 : 1);
         StateManager.set(GameState.PLAYING);
       },
       togglePause: () => {

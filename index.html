@@ -11,6 +11,12 @@
     <div id="game-stage" class="game-stage">
       <canvas id="game-canvas" aria-label="Glacier Manometer game canvas"></canvas>
 
+      <!-- Larger touch targets make the two valve systems usable on small screens. -->
+      <div class="touch-valves" aria-label="Touch valve controls">
+        <button class="touch-valve" type="button" data-valve-system="a">SYSTEM A · EQUALIZE</button>
+        <button id="touch-valve-b" class="touch-valve is-hidden" type="button" data-valve-system="b">SYSTEM B · EQUALIZE</button>
+      </div>
+
       <!-- Touch controls are hidden on desktop and shown on touch-sized layouts. -->
       <nav class="touch-controls" aria-label="Touch movement controls">
         <div class="touch-movement">
