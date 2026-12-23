@@ -416,6 +416,7 @@
         this.jumpBufferTimer = 0;
         this.landTimer = 0;
         this.spawnPuffs(4, 1.0);
+        Sound.playJump();
       }
 
       // Gravity
@@ -765,53 +766,164 @@
 };
 
 /* -------------------------------------------------------------------------
- * Procedural Web Audio Helper (Hazard Warning Sounds)
+ * Procedural Web Audio System (Original Synthesized Audio, Zero External Files)
  * ---------------------------------------------------------------------- */
 const Sound = {
   ctx: null,
+  masterGain: null,
+  volume: 0.6,
+  muted: false,
+  ambienceStarted: false,
+  alarmTimer: 0,
+  footstepTimer: 0,
 
   ensureContext() {
     if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => { });
+      this.ctx.resume().catch(() => {});
     }
+    if (this.ctx && !this.ambienceStarted) {
+      this.startAmbience();
+    }
+  },
+
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.masterGain) {
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+    }
+  },
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.masterGain) {
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+    }
+    const btn = document.getElementById('mute-btn');
+    if (btn) btn.textContent = this.muted ? 'Unmute' : 'Mute';
+  },
+
+  startAmbience() {
+    if (!this.ctx || !this.masterGain) return;
+    this.ambienceStarted = true;
+
+    // Snow wind ambience (filtered looping white noise)
+    const bufSize = this.ctx.sampleRate * 2;
+    const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i += 1) data[i] = Math.random() * 2 - 1;
+
+    const wind = this.ctx.createBufferSource();
+    wind.buffer = buf;
+    wind.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 340;
+    filter.Q.value = 1.6;
+
+    const windGain = this.ctx.createGain();
+    windGain.gain.value = 0.045;
+
+    wind.connect(filter);
+    filter.connect(windGain);
+    windGain.connect(this.masterGain);
+    wind.start();
+
+    // Atmospheric alpine music pad (cool A-minor drone chord)
+    [110, 164.81, 220, 261.63].forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      g.gain.value = idx === 0 ? 0.032 : 0.014;
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start();
+    });
+  },
+
+  playTone(freqStart, freqEnd, duration, type = 'triangle', peak = 0.08) {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+    }
+    gain.gain.setValueAtTime(peak, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  },
+
+  playFootstep() {
+    this.playTone(140 + Math.random() * 40, 75, 0.06, 'triangle', 0.03);
+  },
+
+  playJump() {
+    this.playTone(210, 420, 0.14, 'sine', 0.07);
+  },
+
+  playValve() {
+    this.playTone(320, 240, 0.09, 'sine', 0.045);
+  },
+
+  playAlarm() {
+    this.playTone(660, 520, 0.12, 'square', 0.035);
+  },
+
+  playBlowout() {
+    this.playTone(130, 32, 0.6, 'sawtooth', 0.16);
+  },
+
+  playLevelComplete() {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    [440, 554.37, 659.25, 880].forEach((freq, i) => {
+      setTimeout(() => this.playTone(freq, freq, 0.35, 'triangle', 0.08), i * 95);
+    });
   },
 
   playCrackWarning() {
     this.ensureContext();
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.16);
-    gain.gain.setValueAtTime(0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.19);
+    this.playTone(520, 180, 0.16, 'triangle', 0.08);
   },
 
   playCollapse() {
     this.ensureContext();
+    this.playTone(120, 42, 0.35, 'sawtooth', 0.09);
+  },
+
+  update(dt, player, tanks) {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(120, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.35);
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.4);
+    if (player && player.grounded && Math.abs(player.vx) > 35) {
+      this.footstepTimer -= dt;
+      if (this.footstepTimer <= 0) {
+        this.playFootstep();
+        this.footstepTimer = Math.abs(player.vx) > 240 ? 0.24 : 0.36;
+      }
+    } else {
+      this.footstepTimer = 0.05;
+    }
+    if (tanks && tanks.blowoutActive) {
+      this.alarmTimer -= dt;
+      if (this.alarmTimer <= 0) {
+        this.playAlarm();
+        this.alarmTimer = 0.7;
+      }
+    } else {
+      this.alarmTimer = 0;
+    }
   },
 };
 
@@ -2978,10 +3090,23 @@ const Input = {
   jumpQueued: false,
 
   init(actions) {
-    document.getElementById('start-btn').addEventListener('click', actions.start);
+    document.getElementById('start-btn').addEventListener('click', () => {
+      Sound.ensureContext();
+      actions.start();
+    });
     document.getElementById('pause-btn').addEventListener('click', actions.togglePause);
     document.getElementById('resume-btn').addEventListener('click', actions.togglePause);
     document.getElementById('menu-btn').addEventListener('click', actions.returnToMenu);
+    const muteBtn = document.getElementById('mute-btn');
+    if (muteBtn) muteBtn.addEventListener('click', () => {
+      Sound.ensureContext();
+      Sound.toggleMute();
+    });
+    const volSlider = document.getElementById('volume-slider');
+    if (volSlider) volSlider.addEventListener('input', (e) => {
+      Sound.ensureContext();
+      Sound.setVolume(parseFloat(e.target.value));
+    });
 
     window.addEventListener('keydown', (event) => {
       const key = event.key.toLowerCase();
@@ -3189,6 +3314,7 @@ const Game = {
       Spotlight.update(dt, Player, Manometer);
       Level1.update(dt, Player, Manometer);
       Level2.update(dt, Manometer);
+      Sound.update(dt, Player, Tanks);
       HUD.updateTelemetry({
         pressureA: Manometer.leftPressure,
         pressureB: Manometer.rightPressure,
