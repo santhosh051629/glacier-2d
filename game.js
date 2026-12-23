@@ -17,10 +17,12 @@
       RUN_SPEED: 330,
       GROUND_ACCEL: 2200,
       GROUND_DECEL: 2600,
+      ICE_ACCEL: 680,
+      ICE_DECEL: 420,
       AIR_ACCEL: 1500,
       AIR_DECEL: 600,
       JUMP_VELOCITY: -585,
-      COYOTE_TIME: 0.1,
+      COYOTE_TIME: 0.12,
       JUMP_BUFFER: 0.12,
     },
     COLORS: {
@@ -156,27 +158,122 @@
   }
 
   /* -------------------------------------------------------------------------
-   * World Collision Surfaces (matches rendered shelves, bridges & platforms)
+   * World Collision Surfaces & Dynamic Platforms
    * ---------------------------------------------------------------------- */
   const World = {
-    // One-way / top-surface platforms with sloped shelf support
-    surfaces: [
-      // Left glacier shelf
-      { x1: 0, x2: 308, y1: 560, y2: 540, type: 'shelf' },
-      // Middle glacier shelf
-      { x1: 490, x2: 696, y1: 542, y2: 528, type: 'shelf' },
-      // Right glacier shelf
-      { x1: 892, x2: 1280, y1: 532, y2: 556, type: 'shelf' },
-      // Ice bridges spanning crevasses
-      { x1: 292, x2: 504, y1: 540, y2: 540, type: 'bridge', sag: 10 },
-      { x1: 682, x2: 908, y1: 528, y2: 528, type: 'bridge', sag: 10 },
-      // Elevated ice platforms
-      { x1: 412, x2: 587, y1: 430, y2: 430, type: 'platform' },
-      { x1: 948, x2: 1108, y1: 418, y2: 418, type: 'platform' },
-    ],
+    time: 0,
+    surfaces: [],
+
+    init() {
+      this.surfaces = [
+        // Main glacier shelves
+        { x1: 0, x2: 308, y1: 560, y2: 540, type: 'shelf', slippery: false },
+        { x1: 490, x2: 696, y1: 542, y2: 528, type: 'shelf', slippery: true },
+        { x1: 892, x2: 1280, y1: 532, y2: 556, type: 'shelf', slippery: false },
+
+        // Narrow crevasse bridges
+        { x1: 292, x2: 504, y1: 540, y2: 540, type: 'bridge', sag: 10, slippery: false },
+        { x1: 682, x2: 908, y1: 528, y2: 528, type: 'bridge', sag: 10, slippery: true },
+
+        // Static ice platforms
+        { x1: 110, x2: 245, y1: 432, y2: 432, type: 'static', h: 24, slippery: false },
+        { x1: 948, x2: 1108, y1: 418, y2: 418, type: 'static', h: 26, slippery: false },
+
+        // Floating ice platform (oscillates smoothly)
+        {
+          x1: 355, x2: 495, y1: 365, y2: 365,
+          baseX1: 355, baseY1: 365, w: 140, h: 22,
+          type: 'floating', ampX: 48, ampY: 16, speed: 1.35, phase: 0,
+          dx: 0, dy: 0, slippery: false,
+        },
+
+        // Falling ice platform (shakes when stepped on, drops, then respawns)
+        {
+          x1: 610, x2: 755, y1: 382, y2: 382,
+          baseY1: 382, w: 145, h: 22,
+          type: 'falling', state: 'idle', timer: 0, vy: 0, shakeX: 0,
+          dx: 0, dy: 0, slippery: false,
+        },
+
+        // Slippery elevated ice ledge
+        { x1: 775, x2: 920, y1: 315, y2: 315, type: 'static', h: 22, slippery: true },
+      ];
+    },
+
+    update(dt) {
+      this.time += dt;
+
+      for (const s of this.surfaces) {
+        if (s.type === 'floating') {
+          const prevX = s.x1;
+          const prevY = s.y1;
+          const nextX = s.baseX1 + Math.sin(this.time * s.speed + s.phase) * s.ampX;
+          const nextY = s.baseY1 + Math.cos(this.time * s.speed * 0.9 + s.phase) * s.ampY;
+          s.x1 = nextX;
+          s.x2 = nextX + s.w;
+          s.y1 = nextY;
+          s.y2 = nextY;
+          s.dx = nextX - prevX;
+          s.dy = nextY - prevY;
+        } else if (s.type === 'falling') {
+          const prevY = s.y1;
+          s.dx = 0;
+
+          if (s.state === 'shaking') {
+            s.timer -= dt;
+            s.shakeX = Math.sin(this.time * 58) * 3;
+            if (s.timer <= 0) {
+              s.state = 'falling';
+              s.vy = 40;
+              s.shakeX = 0;
+            }
+          } else if (s.state === 'falling') {
+            s.vy += CONFIG.PHYSICS.GRAVITY * 0.85 * dt;
+            s.y1 += s.vy * dt;
+            s.y2 = s.y1;
+            if (s.y1 > CONFIG.LOGICAL_HEIGHT + 120) {
+              s.state = 'respawning';
+              s.timer = 2.6;
+              s.vy = 0;
+            }
+          } else if (s.state === 'respawning') {
+            s.timer -= dt;
+            if (s.timer <= 0) {
+              s.state = 'idle';
+              s.y1 = s.baseY1;
+              s.y2 = s.baseY1;
+              s.shakeX = 0;
+            }
+          } else {
+            s.shakeX = 0;
+          }
+          s.dy = s.y1 - prevY;
+        }
+      }
+    },
+
+    resetDynamic() {
+      for (const s of this.surfaces) {
+        if (s.type === 'falling') {
+          s.state = 'idle';
+          s.y1 = s.baseY1;
+          s.y2 = s.baseY1;
+          s.vy = 0;
+          s.timer = 0;
+          s.shakeX = 0;
+          s.dx = 0;
+          s.dy = 0;
+        }
+      }
+    },
+
+    isSolid(surface) {
+      return !(surface.type === 'falling' && (surface.state === 'respawning' || surface.state === 'falling' && surface.vy > 280));
+    },
 
     getSurfaceY(surface, x) {
-      const t = Math.max(0, Math.min(1, (x - surface.x1) / (surface.x2 - surface.x1)));
+      const span = Math.max(1, surface.x2 - surface.x1);
+      const t = Math.max(0, Math.min(1, (x - surface.x1) / span));
       if (surface.type === 'bridge') {
         const sag = surface.sag || 0;
         return surface.y1 + 4 * t * (1 - t) * sag;
@@ -197,6 +294,10 @@
     height: 52,
     facing: 1, // 1 = right, -1 = left
     grounded: false,
+    standingSurface: null,
+    spawnX: 165,
+    spawnY: 554,
+    onSlipperyIce: false,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
     landTimer: 0,
@@ -206,12 +307,14 @@
     puffs: [],
 
     reset() {
-      this.x = 165;
-      this.y = 554;
+      this.x = this.spawnX;
+      this.y = this.spawnY;
       this.vx = 0;
       this.vy = 0;
       this.facing = 1;
       this.grounded = true;
+      this.standingSurface = null;
+      this.onSlipperyIce = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.landTimer = 0;
@@ -226,10 +329,23 @@
       const sprinting = input.isSprinting();
       const targetSpeed = moveAxis * (sprinting ? p.RUN_SPEED : p.WALK_SPEED);
 
-      // Smooth horizontal acceleration & deceleration
-      const accel = this.grounded
-        ? (moveAxis !== 0 ? p.GROUND_ACCEL : p.GROUND_DECEL)
-        : (moveAxis !== 0 ? p.AIR_ACCEL : p.AIR_DECEL);
+      // Carry player smoothly with moving / falling platform
+      if (this.grounded && this.standingSurface) {
+        if (this.standingSurface.dx) this.x += this.standingSurface.dx;
+        if (this.standingSurface.dy) this.y += this.standingSurface.dy;
+      }
+
+      // Smooth horizontal acceleration & deceleration (reduced grip on slippery ice)
+      let accel;
+      if (this.grounded) {
+        if (this.onSlipperyIce) {
+          accel = moveAxis !== 0 ? p.ICE_ACCEL : p.ICE_DECEL;
+        } else {
+          accel = moveAxis !== 0 ? p.GROUND_ACCEL : p.GROUND_DECEL;
+        }
+      } else {
+        accel = moveAxis !== 0 ? p.AIR_ACCEL : p.AIR_DECEL;
+      }
 
       if (this.vx < targetSpeed) {
         this.vx = Math.min(targetSpeed, this.vx + accel * dt);
@@ -257,6 +373,8 @@
       if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
         this.vy = p.JUMP_VELOCITY;
         this.grounded = false;
+        this.standingSurface = null;
+        this.onSlipperyIce = false;
         this.coyoteTimer = 0;
         this.jumpBufferTimer = 0;
         this.landTimer = 0;
@@ -282,24 +400,45 @@
         if (this.vx > 0) this.vx = 0;
       }
 
-      // Collision detection against ice shelves, bridges & platforms
+      // Accurate swept top-surface collision detection
       this.grounded = false;
+      this.standingSurface = null;
+      this.onSlipperyIce = false;
+
       if (this.vy >= 0) {
         let bestY = Infinity;
+        let bestSurface = null;
         for (const surface of World.surfaces) {
-          if (this.x + halfW * 0.6 >= surface.x1 && this.x - halfW * 0.6 <= surface.x2) {
+          if (!World.isSolid(surface)) continue;
+          if (this.x + halfW * 0.65 >= surface.x1 && this.x - halfW * 0.65 <= surface.x2) {
             const surfY = World.getSurfaceY(surface, this.x);
-            const snapTolerance = wasGrounded ? 16 : 6;
+            const snapTolerance = wasGrounded ? 18 : Math.max(8, this.vy * dt + 4);
             if (prevY <= surfY + snapTolerance && this.y >= surfY - 2 && surfY < bestY) {
               bestY = surfY;
+              bestSurface = surface;
             }
           }
         }
-        if (bestY < Infinity) {
+        if (bestSurface) {
           const impactSpeed = this.vy;
           this.y = bestY;
           this.vy = 0;
           this.grounded = true;
+          this.standingSurface = bestSurface;
+          this.onSlipperyIce = Boolean(bestSurface.slippery);
+
+          // Update safe checkpoint when standing on a stable glacier shelf
+          if (bestSurface.type === 'shelf') {
+            this.spawnX = Math.max(halfW + 10, Math.min(CONFIG.LOGICAL_WIDTH - halfW - 10, this.x));
+            this.spawnY = bestY;
+          }
+
+          // Trigger falling platform shake
+          if (bestSurface.type === 'falling' && bestSurface.state === 'idle') {
+            bestSurface.state = 'shaking';
+            bestSurface.timer = 0.65;
+          }
+
           if (!wasGrounded && impactSpeed > 180) {
             this.landTimer = 0.16;
             this.spawnPuffs(6, Math.min(1.5, impactSpeed / 400));
@@ -307,10 +446,11 @@
         }
       }
 
-      // Respawn if explorer slips into a deep crevasse
+      // Falling detection & respawn
       if (this.y > CONFIG.LOGICAL_HEIGHT + 80) {
+        World.resetDynamic();
         this.reset();
-        this.spawnPuffs(6, 1.0);
+        this.spawnPuffs(8, 1.2);
       }
 
       // Animation state machine
@@ -551,11 +691,8 @@
       // 5. Frozen rock formations on the shelves
       this.drawFrozenRocks(ctx, env.rocks);
 
-      // 6. Elevated ice platforms & suspended ice bridges
-      this.drawIceBridge(ctx, 292, 540, 212, 22);
-      this.drawIceBridge(ctx, 682, 528, 226, 22);
-      this.drawIcePlatform(ctx, 412, 430, 175, 28);
-      this.drawIcePlatform(ctx, 948, 418, 160, 26);
+      // 6. Dynamic & static ice platforms and narrow crevasse bridges
+      this.drawDynamicPlatforms(ctx);
 
       // 7. Playable alpine explorer character
       if (state !== GameState.START) {
@@ -990,15 +1127,29 @@
       }
     },
 
-    drawIcePlatform(ctx, x, y, w, h) {
+    drawDynamicPlatforms(ctx) {
+      for (const s of World.surfaces) {
+        if (s.type === 'bridge') {
+          this.drawIceBridge(ctx, s.x1, s.y1, s.x2 - s.x1, 20, s.slippery);
+        } else if (s.type === 'static') {
+          this.drawIcePlatform(ctx, s.x1, s.y1, s.x2 - s.x1, s.h || 24, s.slippery, 'static');
+        } else if (s.type === 'floating') {
+          this.drawIcePlatform(ctx, s.x1, s.y1, s.w, s.h, s.slippery, 'floating');
+        } else if (s.type === 'falling' && s.state !== 'respawning') {
+          this.drawIcePlatform(ctx, s.x1 + s.shakeX, s.y1, s.w, s.h, false, 'falling', s.state);
+        }
+      }
+    },
+
+    drawIcePlatform(ctx, x, y, w, h, slippery = false, kind = 'static', fallState = 'idle') {
       ctx.save();
 
       // Underside icicles
-      ctx.fillStyle = '#7dd3fc';
+      ctx.fillStyle = kind === 'falling' ? '#93c5fd' : '#7dd3fc';
       const icicleCount = Math.floor(w / 24);
       for (let i = 0; i < icicleCount; i += 1) {
         const ix = x + 12 + i * 24;
-        const len = 10 + ((i * 13) % 18);
+        const len = 10 + ((i * 13) % 16);
         ctx.beginPath();
         ctx.moveTo(ix - 4, y + h - 2);
         ctx.lineTo(ix + 4, y + h - 2);
@@ -1009,8 +1160,17 @@
 
       // Platform body gradient
       const bodyGrad = ctx.createLinearGradient(x, y, x, y + h);
-      bodyGrad.addColorStop(0, CONFIG.COLORS.iceSurfaceSide);
-      bodyGrad.addColorStop(1, CONFIG.COLORS.iceSurfaceDeep);
+      if (kind === 'falling') {
+        bodyGrad.addColorStop(0, fallState === 'shaking' ? '#fbbf24' : '#38bdf8');
+        bodyGrad.addColorStop(1, '#1e3a5f');
+      } else if (kind === 'floating') {
+        bodyGrad.addColorStop(0, '#67e8f9');
+        bodyGrad.addColorStop(1, '#0e4f6e');
+      } else {
+        bodyGrad.addColorStop(0, CONFIG.COLORS.iceSurfaceSide);
+        bodyGrad.addColorStop(1, CONFIG.COLORS.iceSurfaceDeep);
+      }
+
       ctx.fillStyle = bodyGrad;
       ctx.beginPath();
       ctx.moveTo(x, y + 6);
@@ -1020,16 +1180,35 @@
       ctx.closePath();
       ctx.fill();
 
-      // Snow top surface
-      ctx.fillStyle = CONFIG.COLORS.iceSurfaceTop;
+      // Crack lines on falling platform
+      if (kind === 'falling') {
+        ctx.strokeStyle = fallState === 'shaking' ? '#fef3c7' : 'rgba(224, 242, 254, 0.5)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.32, y + 6);
+        ctx.lineTo(x + w * 0.38, y + h * 0.65);
+        ctx.lineTo(x + w * 0.28, y + h);
+        ctx.moveTo(x + w * 0.68, y + 6);
+        ctx.lineTo(x + w * 0.62, y + h * 0.55);
+        ctx.lineTo(x + w * 0.72, y + h);
+        ctx.stroke();
+      }
+
+      // Top surface (glossy cyan for slippery ice, crisp snow otherwise)
+      ctx.fillStyle = slippery ? '#7dd3fc' : CONFIG.COLORS.iceSurfaceTop;
       ctx.beginPath();
       ctx.roundRect(x - 2, y, w + 4, 8, 4);
       ctx.fill();
 
+      if (slippery) {
+        ctx.fillStyle = 'rgba(240, 249, 255, 0.7)';
+        ctx.fillRect(x + 10, y + 1, w - 20, 2.5);
+      }
+
       ctx.restore();
     },
 
-    drawIceBridge(ctx, x, y, w, h) {
+    drawIceBridge(ctx, x, y, w, h, slippery = false) {
       ctx.save();
 
       // Slight downward arch of a frozen ice bridge
@@ -1049,8 +1228,8 @@
       ctx.closePath();
       ctx.fill();
 
-      // Frosted top rim
-      ctx.strokeStyle = CONFIG.COLORS.snowCapBright;
+      // Frosted or glossy slippery top rim
+      ctx.strokeStyle = slippery ? '#7dd3fc' : CONFIG.COLORS.snowCapBright;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(x, y + 1);
@@ -1228,6 +1407,7 @@
     },
 
     init() {
+      World.init();
       Environment.init();
       Renderer.init();
 
@@ -1284,6 +1464,7 @@
       }
 
       if (StateManager.is(GameState.PLAYING)) {
+        World.update(dt);
         Player.update(dt, Input);
         // Tie altitude readout loosely to explorer height on the icefield
         this.telemetry.altitude = Math.max(0, 560 - Player.y);
