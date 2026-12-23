@@ -501,6 +501,148 @@
   };
 
   /* -------------------------------------------------------------------------
+   * Interactive U-Tube Glacier Manometer Module
+   * ---------------------------------------------------------------------- */
+  const Manometer = {
+    // Logical canvas panel bounds (top-right area, leaving platforming clear)
+    panel: { x: 936, y: 66, w: 320, h: 312 },
+    leftCol: { x: 998, y: 122, w: 42, h: 162 },
+    rightCol: { x: 1152, y: 122, w: 42, h: 162 },
+    valveBtn: { x: 1038, y: 332, w: 116, h: 32 },
+    driftBtn: { x: 1168, y: 332, w: 70, h: 32 },
+
+    leftPressure: 112.4, // kPa
+    rightPressure: 91.8, // kPa
+    visualDelta: 20.6,   // Animated P_left - P_right
+    visualVel: 0,
+    stabilized: false,
+    stabilizeFlash: 0,
+    equalizing: false,
+    draggingSide: null,  // 'left' | 'right' | null
+    hoveredControl: null,
+    wavePhase: 0,
+
+    reset() {
+      this.leftPressure = 112.4;
+      this.rightPressure = 91.8;
+      this.visualDelta = this.leftPressure - this.rightPressure;
+      this.visualVel = 0;
+      this.stabilized = false;
+      this.stabilizeFlash = 0;
+      this.equalizing = false;
+      this.draggingSide = null;
+    },
+
+    triggerDrift() {
+      const sign = Math.random() < 0.5 ? -1 : 1;
+      const diff = 12 + Math.random() * 14;
+      const base = 101.3;
+      this.leftPressure = this.clampPressure(base + sign * diff * 0.5);
+      this.rightPressure = this.clampPressure(base - sign * diff * 0.5);
+      this.stabilized = false;
+      this.equalizing = false;
+    },
+
+    clampPressure(v) {
+      return Math.max(80, Math.min(125, v));
+    },
+
+    getDelta() {
+      return Math.abs(this.leftPressure - this.rightPressure);
+    },
+
+    getAveragePressure() {
+      return (this.leftPressure + this.rightPressure) * 0.5;
+    },
+
+    update(dt) {
+      this.wavePhase += dt * 4.2;
+
+      // Smooth equalization when holding/clicking the equalize valve
+      if (this.equalizing) {
+        const avg = this.getAveragePressure();
+        const rate = 2.8 * dt;
+        this.leftPressure += (avg - this.leftPressure) * Math.min(1, rate);
+        this.rightPressure += (avg - this.rightPressure) * Math.min(1, rate);
+        if (this.getDelta() < 0.15) {
+          this.leftPressure = avg;
+          this.rightPressure = avg;
+          this.equalizing = false;
+        }
+      }
+
+      // Spring-damped liquid column animation (creates natural sloshing)
+      const targetDelta = this.leftPressure - this.rightPressure;
+      const stiffness = 28;
+      const damping = 5.4;
+      const force = (targetDelta - this.visualDelta) * stiffness;
+      this.visualVel += force * dt;
+      this.visualVel *= Math.exp(-damping * dt);
+      this.visualDelta += this.visualVel * dt;
+
+      // Stabilization check
+      const nowStable = this.getDelta() <= 0.6;
+      if (nowStable && !this.stabilized) {
+        this.stabilizeFlash = 1.2;
+      }
+      this.stabilized = nowStable;
+      this.stabilizeFlash = Math.max(0, this.stabilizeFlash - dt);
+    },
+
+    hitTest(rect, x, y) {
+      return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+    },
+
+    handlePointerDown(x, y) {
+      if (this.hitTest(this.valveBtn, x, y)) {
+        this.equalizing = true;
+        return true;
+      }
+      if (this.hitTest(this.driftBtn, x, y)) {
+        this.triggerDrift();
+        return true;
+      }
+      if (this.hitTest(this.leftCol, x, y)) {
+        this.draggingSide = 'left';
+        this.equalizing = false;
+        this.setPressureFromPointer('left', y);
+        return true;
+      }
+      if (this.hitTest(this.rightCol, x, y)) {
+        this.draggingSide = 'right';
+        this.equalizing = false;
+        this.setPressureFromPointer('right', y);
+        return true;
+      }
+      return false;
+    },
+
+    handlePointerMove(x, y) {
+      if (this.draggingSide) {
+        this.setPressureFromPointer(this.draggingSide, y);
+        return;
+      }
+      if (this.hitTest(this.valveBtn, x, y)) this.hoveredControl = 'valve';
+      else if (this.hitTest(this.driftBtn, x, y)) this.hoveredControl = 'drift';
+      else if (this.hitTest(this.leftCol, x, y)) this.hoveredControl = 'left';
+      else if (this.hitTest(this.rightCol, x, y)) this.hoveredControl = 'right';
+      else this.hoveredControl = null;
+    },
+
+    handlePointerUp() {
+      this.draggingSide = null;
+    },
+
+    setPressureFromPointer(side, py) {
+      const col = side === 'left' ? this.leftCol : this.rightCol;
+      const ratio = 1 - Math.max(0, Math.min(1, (py - col.y) / col.h));
+      const pressure = 80 + ratio * 45;
+      if (side === 'left') this.leftPressure = this.clampPressure(pressure);
+      else this.rightPressure = this.clampPressure(pressure);
+    },
+  };
+
+  /* -------------------------------------------------------------------------
    * Environment (Procedural Alpine Icefield Data & Update)
    * ---------------------------------------------------------------------- */
   const Environment = {
@@ -699,13 +841,224 @@
         this.drawPlayer(ctx, Player);
       }
 
-      // 8. Spindrift mist & multi-depth atmospheric snow particles
+      // 8. Interactive U-Tube Manometer Assembly
+      if (state === GameState.PLAYING) {
+        this.drawManometer(ctx, Manometer);
+      }
+
+      // 9. Spindrift mist & multi-depth atmospheric snow particles
       this.drawSpindrift(ctx, env.spindrift);
       this.drawSnow(ctx, env.snowParticles);
 
       if (state === GameState.PLAYING) {
         this.drawPlayingHint(ctx, w, h);
       }
+
+      ctx.restore();
+    },
+
+    drawManometer(ctx, m) {
+      const { panel, leftCol, rightCol, valveBtn, driftBtn } = m;
+      const delta = m.getDelta();
+      const midY = leftCol.y + leftCol.h * 0.56;
+      const maxShift = leftCol.h * 0.34;
+      // Higher pressure on left pushes liquid DOWN on left and UP on right
+      const shift = Math.max(-maxShift, Math.min(maxShift, (m.visualDelta / 25) * maxShift));
+      const leftLevel = midY + shift;
+      const rightLevel = midY - shift;
+
+      ctx.save();
+
+      // Frosted dark glass housing
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.84)';
+      ctx.strokeStyle = m.stabilized
+        ? 'rgba(56, 189, 248, 0.72)'
+        : 'rgba(125, 211, 252, 0.28)';
+      ctx.lineWidth = m.stabilized ? 2 : 1.25;
+      ctx.beginPath();
+      ctx.roundRect(panel.x, panel.y, panel.w, panel.h, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle stabilize glow pulse
+      if (m.stabilizeFlash > 0) {
+        ctx.strokeStyle = `rgba(125, 211, 252, ${m.stabilizeFlash * 0.55})`;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.roundRect(panel.x - 2, panel.y - 2, panel.w + 4, panel.h + 4, 14);
+        ctx.stroke();
+      }
+
+      // Header
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText('GLACIER MANOMETER', panel.x + 16, panel.y + 20);
+
+      // Status pill
+      ctx.textAlign = 'right';
+      ctx.font = '700 10px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = m.stabilized ? '#38bdf8' : '#fbbf24';
+      ctx.fillText(m.stabilized ? '● STABILIZED' : '● UNBALANCED', panel.x + panel.w - 16, panel.y + 20);
+
+      // Divider
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(panel.x + 14, panel.y + 34);
+      ctx.lineTo(panel.x + panel.w - 14, panel.y + 34);
+      ctx.stroke();
+
+      // Pressure Difference (ΔP) readout centered above U-tube
+      ctx.textAlign = 'center';
+      ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('PRESSURE DIFF (ΔP)', panel.x + panel.w * 0.5, panel.y + 52);
+      ctx.font = '700 18px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = m.stabilized ? '#7dd3fc' : '#f8fafc';
+      ctx.fillText(`${delta.toFixed(1)} kPa`, panel.x + panel.w * 0.5, panel.y + 72);
+
+      // U-tube geometry parameters
+      const leftCx = leftCol.x + leftCol.w * 0.5;
+      const rightCx = rightCol.x + rightCol.w * 0.5;
+      const uBottomY = leftCol.y + leftCol.h;
+      const tubeRadius = (rightCx - leftCx) * 0.5;
+      const centerX = (leftCx + rightCx) * 0.5;
+
+      // Glass tube outer track (back fill)
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.12)';
+      ctx.lineWidth = leftCol.w;
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(leftCx, leftCol.y);
+      ctx.lineTo(leftCx, uBottomY - tubeRadius + 18);
+      ctx.arc(centerX, uBottomY - tubeRadius + 18, tubeRadius, Math.PI, 0, true);
+      ctx.lineTo(rightCx, leftCol.y);
+      ctx.stroke();
+
+      // Blue pressure liquid fill (left column, U-bend, right column)
+      const liqGrad = ctx.createLinearGradient(0, leftCol.y, 0, uBottomY + 26);
+      liqGrad.addColorStop(0, '#7dd3fc');
+      liqGrad.addColorStop(0.5, '#0284c7');
+      liqGrad.addColorStop(1, '#075985');
+
+      ctx.save();
+      // Clip to inside of tube path
+      ctx.beginPath();
+      ctx.rect(leftCol.x + 2, leftLevel, leftCol.w - 4, uBottomY - leftLevel + 2);
+      ctx.rect(rightCol.x + 2, rightLevel, rightCol.w - 4, uBottomY - rightLevel + 2);
+      ctx.arc(centerX, uBottomY - tubeRadius + 18, tubeRadius + leftCol.w * 0.5 - 2, Math.PI, 0, true);
+      ctx.fillStyle = liqGrad;
+      ctx.fill();
+
+      // Animated curved meniscus on left & right liquid tops
+      const drawMeniscus = (col, level, phaseOffset) => {
+        const wave = Math.sin(m.wavePhase + phaseOffset) * 2.2;
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(col.x + col.w * 0.5, level + wave * 0.3, col.w * 0.44, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      drawMeniscus(leftCol, leftLevel, 0);
+      drawMeniscus(rightCol, rightLevel, 1.8);
+      ctx.restore();
+
+      // Target balance dashed line
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(leftCol.x - 10, midY);
+      ctx.lineTo(rightCol.x + rightCol.w + 10, midY);
+      ctx.stroke();
+      ctx.restore();
+
+      // Glass tube specular rim & tick marks
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(leftCol.x, leftCol.y);
+      ctx.lineTo(leftCol.x, uBottomY - tubeRadius + 18);
+      ctx.arc(centerX, uBottomY - tubeRadius + 18, tubeRadius + leftCol.w * 0.5, Math.PI, 0, true);
+      ctx.lineTo(rightCol.x + rightCol.w, leftCol.y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(leftCol.x + leftCol.w, leftCol.y);
+      ctx.lineTo(leftCol.x + leftCol.w, uBottomY - tubeRadius + 18);
+      ctx.arc(centerX, uBottomY - tubeRadius + 18, tubeRadius - leftCol.w * 0.5, Math.PI, 0, true);
+      ctx.lineTo(rightCol.x, leftCol.y);
+      ctx.stroke();
+
+      // Graduation tick marks
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.35)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 6; i += 1) {
+        const ty = leftCol.y + (leftCol.h / 6) * i;
+        ctx.beginPath();
+        ctx.moveTo(leftCol.x + 2, ty);
+        ctx.lineTo(leftCol.x + 10, ty);
+        ctx.moveTo(rightCol.x + rightCol.w - 10, ty);
+        ctx.lineTo(rightCol.x + rightCol.w - 2, ty);
+        ctx.stroke();
+      }
+
+      // Hover highlight on draggable columns
+      if (m.hoveredControl === 'left' || m.draggingSide === 'left') {
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(leftCol.x - 3, leftCol.y - 3, leftCol.w + 6, leftCol.h + 6);
+      }
+      if (m.hoveredControl === 'right' || m.draggingSide === 'right') {
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(rightCol.x - 3, rightCol.y - 3, rightCol.w + 6, rightCol.h + 6);
+      }
+
+      // Left & right pressure readouts (P₁ & P₂)
+      ctx.textAlign = 'center';
+      ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('TANK L', leftCx, leftCol.y - 20);
+      ctx.fillText('TANK R', rightCx, rightCol.y - 20);
+      ctx.font = '700 13px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = m.stabilized ? '#7dd3fc' : '#e0f2fe';
+      ctx.fillText(`${m.leftPressure.toFixed(1)}`, leftCx, leftCol.y - 7);
+      ctx.fillText(`${m.rightPressure.toFixed(1)}`, rightCx, rightCol.y - 7);
+
+      // Equalize Valve Button
+      ctx.fillStyle = m.equalizing
+        ? '#7dd3fc'
+        : m.hoveredControl === 'valve'
+          ? '#38bdf8'
+          : 'rgba(14, 165, 233, 0.25)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(valveBtn.x, valveBtn.y, valveBtn.w, valveBtn.h, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = m.equalizing || m.hoveredControl === 'valve' ? '#04101c' : '#e0f2fe';
+      ctx.fillText('EQUALIZE', valveBtn.x + valveBtn.w * 0.5, valveBtn.y + valveBtn.h * 0.5 + 0.5);
+
+      // Drift / Test Button
+      ctx.fillStyle = m.hoveredControl === 'drift'
+        ? 'rgba(125, 211, 252, 0.22)'
+        : 'rgba(15, 23, 42, 0.7)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.32)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(driftBtn.x, driftBtn.y, driftBtn.w, driftBtn.h, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('DRIFT', driftBtn.x + driftBtn.w * 0.5, driftBtn.y + driftBtn.h * 0.5 + 0.5);
 
       ctx.restore();
     },
@@ -1321,7 +1674,7 @@
       ctx.textBaseline = 'middle';
       ctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = CONFIG.COLORS.hudText;
-      ctx.fillText('A / D or ← / → to move  ·  Shift to run  ·  Space to jump', w / 2, h - 24);
+      ctx.fillText('A / D / ← → Move · Shift Run · Space Jump · Drag tubes or click EQUALIZE', w / 2, h - 24);
       ctx.restore();
     },
   };
@@ -1368,6 +1721,31 @@
 
       window.addEventListener('keyup', (event) => {
         this.keys.delete(event.key.toLowerCase());
+      });
+
+      const canvas = Renderer.canvas;
+      const toLogical = (event) => {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: ((event.clientX - rect.left) / rect.width) * CONFIG.LOGICAL_WIDTH,
+          y: ((event.clientY - rect.top) / rect.height) * CONFIG.LOGICAL_HEIGHT,
+        };
+      };
+
+      canvas.addEventListener('pointerdown', (event) => {
+        if (!StateManager.is(GameState.PLAYING)) return;
+        const pt = toLogical(event);
+        Manometer.handlePointerDown(pt.x, pt.y);
+      });
+
+      window.addEventListener('pointermove', (event) => {
+        if (!StateManager.is(GameState.PLAYING)) return;
+        const pt = toLogical(event);
+        Manometer.handlePointerMove(pt.x, pt.y);
+      });
+
+      window.addEventListener('pointerup', () => {
+        Manometer.handlePointerUp();
       });
     },
 
@@ -1466,8 +1844,10 @@
       if (StateManager.is(GameState.PLAYING)) {
         World.update(dt);
         Player.update(dt, Input);
-        // Tie altitude readout loosely to explorer height on the icefield
+        Manometer.update(dt);
         this.telemetry.altitude = Math.max(0, 560 - Player.y);
+        this.telemetry.pressure = Manometer.getAveragePressure();
+        this.telemetry.integrity = Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2));
         HUD.updateTelemetry(this.telemetry);
       }
     },
