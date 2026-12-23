@@ -501,6 +501,79 @@
   };
 
   /* -------------------------------------------------------------------------
+   * Linked Pressure Tanks System (synced with Manometer)
+   * ---------------------------------------------------------------------- */
+  const Tanks = {
+    WARNING_THRESHOLD: 108,
+    SAFE_THRESHOLD: 114,
+    MAX_PRESSURE: 125,
+    MIN_PRESSURE: 80,
+    BLOWOUT_DURATION: 6.0,
+
+    left: { x: 205, y: 546, w: 54, h: 92, label: 'TANK L' },
+    right: { x: 1015, y: 540, w: 54, h: 92, label: 'TANK R' },
+
+    blowoutTimer: 0,
+    blowoutActive: false,
+    flowPhase: 0,
+    fluxTime: 0,
+
+    reset() {
+      this.blowoutTimer = 0;
+      this.blowoutActive = false;
+      this.flowPhase = 0;
+      this.fluxTime = 0;
+    },
+
+    getStatus(pressure) {
+      if (pressure >= this.SAFE_THRESHOLD) return 'critical';
+      if (pressure >= this.WARNING_THRESHOLD) return 'warning';
+      return 'safe';
+    },
+
+    update(dt, manometer) {
+      this.fluxTime += dt;
+
+      // Natural slow pressure buildup on the higher tank so player manages balance
+      if (!manometer.equalizing && !manometer.draggingSide) {
+        const diff = manometer.leftPressure - manometer.rightPressure;
+        if (Math.abs(diff) > 0.6) {
+          const drift = Math.sin(this.fluxTime * 0.8) * 0.6 + 0.55;
+          if (diff > 0) {
+            manometer.leftPressure = manometer.clampPressure(manometer.leftPressure + drift * dt);
+            manometer.rightPressure = manometer.clampPressure(manometer.rightPressure - drift * 0.5 * dt);
+          } else {
+            manometer.rightPressure = manometer.clampPressure(manometer.rightPressure + drift * dt);
+            manometer.leftPressure = manometer.clampPressure(manometer.leftPressure - drift * 0.5 * dt);
+          }
+        }
+      }
+
+      // Animate pressure transfer pulses through the connecting pipeline
+      const transferRate = manometer.equalizing ? 6.5 : Math.abs(manometer.leftPressure - manometer.rightPressure) * 0.12;
+      const dir = manometer.leftPressure >= manometer.rightPressure ? 1 : -1;
+      this.flowPhase += dt * transferRate * dir;
+
+      // Check safe threshold for blowout countdown
+      const peakPressure = Math.max(manometer.leftPressure, manometer.rightPressure);
+      if (peakPressure >= this.SAFE_THRESHOLD) {
+        if (!this.blowoutActive) {
+          this.blowoutActive = true;
+          this.blowoutTimer = this.BLOWOUT_DURATION;
+        } else {
+          this.blowoutTimer = Math.max(0, this.blowoutTimer - dt);
+          if (this.blowoutTimer <= 0) {
+            StateManager.set(GameState.GAME_OVER);
+          }
+        }
+      } else {
+        this.blowoutActive = false;
+        this.blowoutTimer = 0;
+      }
+    },
+  };
+
+  /* -------------------------------------------------------------------------
    * Interactive U-Tube Glacier Manometer Module
    * ---------------------------------------------------------------------- */
   const Manometer = {
@@ -833,6 +906,11 @@
       // 5. Frozen rock formations on the shelves
       this.drawFrozenRocks(ctx, env.rocks);
 
+      // 5b. Linked cryo-pressure tanks & connecting transfer pipeline
+      if (state !== GameState.START) {
+        this.drawLinkedTanks(ctx, Tanks, Manometer);
+      }
+
       // 6. Dynamic & static ice platforms and narrow crevasse bridges
       this.drawDynamicPlatforms(ctx);
 
@@ -852,8 +930,166 @@
 
       if (state === GameState.PLAYING) {
         this.drawPlayingHint(ctx, w, h);
+        if (Tanks.blowoutActive) {
+          this.drawBlowoutBanner(ctx, w, Tanks.blowoutTimer);
+        }
       }
 
+      if (state === GameState.GAME_OVER) {
+        this.drawGameOverBanner(ctx, w, h);
+      }
+
+      ctx.restore();
+    },
+
+    drawLinkedTanks(ctx, tanks, m) {
+      const { left, right } = tanks;
+      const pipeY = 626;
+      const lcx = left.x + left.w * 0.5;
+      const rcx = right.x + right.w * 0.5;
+
+      ctx.save();
+
+      // Connecting pressurized transfer pipeline across the glacier
+      ctx.strokeStyle = '#0f2942';
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(lcx, left.y - 16);
+      ctx.lineTo(lcx, pipeY);
+      ctx.lineTo(rcx, pipeY);
+      ctx.lineTo(rcx, right.y - 16);
+      ctx.stroke();
+
+      // Animated pressure transfer flow inside pipe
+      const flowColor = m.equalizing ? '#7dd3fc' : 'rgba(56, 189, 248, 0.5)';
+      ctx.strokeStyle = flowColor;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 16]);
+      ctx.lineDashOffset = -tanks.flowPhase * 28;
+      ctx.beginPath();
+      ctx.moveTo(lcx, left.y - 16);
+      ctx.lineTo(lcx, pipeY);
+      ctx.lineTo(rcx, pipeY);
+      ctx.lineTo(rcx, right.y - 16);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw each tank
+      const drawTank = (tank, pressure) => {
+        const status = tanks.getStatus(pressure);
+        const ratio = Math.max(0, Math.min(1, (pressure - tanks.MIN_PRESSURE) / (tanks.MAX_PRESSURE - tanks.MIN_PRESSURE)));
+        const topY = tank.y - tank.h;
+        const innerH = tank.h - 14;
+        const fillH = innerH * ratio;
+
+        const accent = status === 'critical'
+          ? '#ef4444'
+          : status === 'warning'
+            ? '#f59e0b'
+            : '#38bdf8';
+
+        // Tank base plate
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(tank.x - 6, tank.y - 4, tank.w + 12, 8);
+
+        // Tank cylinder body
+        ctx.fillStyle = 'rgba(7, 17, 29, 0.88)';
+        ctx.strokeStyle = status === 'critical' && Math.floor(tanks.fluxTime * 6) % 2 === 0
+          ? '#f87171'
+          : accent;
+        ctx.lineWidth = status === 'critical' ? 2.5 : 1.5;
+        ctx.beginPath();
+        ctx.roundRect(tank.x, topY, tank.w, tank.h, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Real-time internal pressure fill
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(tank.x + 4, topY + 6, tank.w - 8, innerH, 6);
+        ctx.clip();
+
+        const fillGrad = ctx.createLinearGradient(0, tank.y - fillH, 0, tank.y);
+        if (status === 'critical') {
+          fillGrad.addColorStop(0, '#f87171');
+          fillGrad.addColorStop(1, '#991b1b');
+        } else if (status === 'warning') {
+          fillGrad.addColorStop(0, '#fcd34d');
+          fillGrad.addColorStop(1, '#b45309');
+        } else {
+          fillGrad.addColorStop(0, '#7dd3fc');
+          fillGrad.addColorStop(1, '#0369a1');
+        }
+        ctx.fillStyle = fillGrad;
+        ctx.fillRect(tank.x + 4, topY + 6 + (innerH - fillH), tank.w - 8, fillH);
+        ctx.restore();
+
+        // Safe threshold marker line on tank wall
+        const safeRatio = (tanks.SAFE_THRESHOLD - tanks.MIN_PRESSURE) / (tanks.MAX_PRESSURE - tanks.MIN_PRESSURE);
+        const safeY = topY + 6 + innerH * (1 - safeRatio);
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(tank.x + 2, safeY);
+        ctx.lineTo(tank.x + tank.w - 2, safeY);
+        ctx.stroke();
+
+        // Label & live pressure readout
+        ctx.textAlign = 'center';
+        ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText(tank.label, tank.x + tank.w * 0.5, topY - 22);
+        ctx.font = '700 12px ui-monospace, Menlo, monospace';
+        ctx.fillStyle = accent;
+        ctx.fillText(`${pressure.toFixed(1)}`, tank.x + tank.w * 0.5, topY - 8);
+
+        // Warning / Critical indicator badge
+        if (status !== 'safe') {
+          ctx.font = '700 9px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = status === 'critical' ? '#fca5a5' : '#fde68a';
+          ctx.fillText(status === 'critical' ? '▲ CRITICAL' : '▲ WARNING', tank.x + tank.w * 0.5, topY - 36);
+        }
+      };
+
+      drawTank(left, m.leftPressure);
+      drawTank(right, m.rightPressure);
+      ctx.restore();
+    },
+
+    drawBlowoutBanner(ctx, w, timer) {
+      const pulse = 0.65 + 0.35 * Math.sin(performance.now() * 0.012);
+      ctx.save();
+      ctx.fillStyle = `rgba(127, 29, 29, ${0.78 * pulse})`;
+      ctx.strokeStyle = '#f87171';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.5 - 170, 56, 340, 38, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 14px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = '#fef2f2';
+      ctx.fillText(`⚠ BLOWOUT IN ${timer.toFixed(1)}s — EQUALIZE!`, w * 0.5, 75);
+      ctx.restore();
+    },
+
+    drawGameOverBanner(ctx, w, h) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(5, 10, 16, 0.72)';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 36px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#f87171';
+      ctx.fillText('PRESSURE BLOWOUT', w * 0.5, h * 0.5 - 24);
+
+      ctx.font = '500 16px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText('Press Enter or Space to reset tanks and retry', w * 0.5, h * 0.5 + 18);
       ctx.restore();
     },
 
@@ -1697,7 +1933,7 @@
         const isRepeat = event.repeat;
         this.keys.add(key);
 
-        if (StateManager.is(GameState.START)) {
+        if (StateManager.is(GameState.START) || StateManager.is(GameState.GAME_OVER)) {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             actions.start();
@@ -1795,7 +2031,15 @@
       HUD.syncVisibility(StateManager.current);
 
       Input.init({
-        start: () => StateManager.set(GameState.PLAYING),
+        start: () => {
+          if (StateManager.is(GameState.GAME_OVER)) {
+            Manometer.reset();
+            Tanks.reset();
+            World.resetDynamic();
+            Player.reset();
+          }
+          StateManager.set(GameState.PLAYING);
+        },
         togglePause: () => {
           if (StateManager.is(GameState.PLAYING)) {
             StateManager.set(GameState.PAUSED);
@@ -1845,6 +2089,7 @@
         World.update(dt);
         Player.update(dt, Input);
         Manometer.update(dt);
+        Tanks.update(dt, Manometer);
         this.telemetry.altitude = Math.max(0, 560 - Player.y);
         this.telemetry.pressure = Manometer.getAveragePressure();
         this.telemetry.integrity = Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2));
