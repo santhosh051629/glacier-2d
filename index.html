@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glacier Manometer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="viewport">
+    <div id="game-stage" class="game-stage">
+      <canvas id="game-canvas" aria-label="Glacier Manometer game canvas"></canvas>
+
+      <!-- Basic HUD (shown when not on the start screen) -->
+      <header id="hud" class="hud hidden" aria-live="polite">
+        <div class="hud-group">
+          <div class="hud-item">
+            <span class="hud-label">Pressure</span>
+            <span id="hud-pressure" class="hud-value">101.3 kPa</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">Altitude</span>
+            <span id="hud-altitude" class="hud-value">0 m</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">Integrity</span>
+            <span id="hud-integrity" class="hud-value">100%</span>
+          </div>
+        </div>
+        <div class="hud-group hud-right">
+          <div class="hud-item">
+            <span class="hud-label">State</span>
+            <span id="hud-state" class="hud-value hud-accent">PLAYING</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">FPS</span>
+            <span id="hud-fps" class="hud-value">60</span>
+          </div>
+          <button id="pause-btn" class="hud-btn" type="button" title="Toggle Pause (P / Esc)">
+            Pause
+          </button>
+        </div>
+      </header>
+
+      <!-- Start Screen Overlay -->
+      <section id="start-screen" class="overlay" aria-label="Start screen">
+        <div class="overlay-card">
+          <p class="eyebrow">Sub-Zero Atmospheric Telemetry</p>
+          <h1 class="game-title">GLACIER MANOMETER</h1>
+          <p class="subtitle">Monitor pressure. Survive the ridge.</p>
+          <button id="start-btn" class="primary-btn" type="button">Start</button>
+          <p class="hint">Press <kbd>Enter</kbd> or <kbd>Space</kbd> to begin</p>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section id="pause-screen" class="overlay hidden" aria-label="Pause screen">
+        <div class="overlay-card">
+          <h2 class="overlay-heading">PAUSED</h2>
+          <div class="overlay-actions">
+            <button id="resume-btn" class="primary-btn" type="button">Resume</button>
+            <button id="menu-btn" class="secondary-btn" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="game.js" defer></script>
+</body>
+</html>
