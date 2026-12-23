@@ -578,11 +578,16 @@
    * ---------------------------------------------------------------------- */
   const Manometer = {
     // Logical canvas panel bounds (top-right area, leaving platforming clear)
-    panel: { x: 936, y: 66, w: 320, h: 312 },
-    leftCol: { x: 998, y: 122, w: 42, h: 162 },
-    rightCol: { x: 1152, y: 122, w: 42, h: 162 },
-    valveBtn: { x: 1038, y: 332, w: 116, h: 32 },
-    driftBtn: { x: 1168, y: 332, w: 70, h: 32 },
+    panel: { x: 936, y: 66, w: 320, h: 344 },
+    leftCol: { x: 998, y: 122, w: 42, h: 152 },
+    rightCol: { x: 1152, y: 122, w: 42, h: 152 },
+    leftMinusBtn: { x: 984, y: 286, w: 32, h: 24 },
+    leftPlusBtn: { x: 1022, y: 286, w: 32, h: 24 },
+    rightMinusBtn: { x: 1138, y: 286, w: 32, h: 24 },
+    rightPlusBtn: { x: 1176, y: 286, w: 32, h: 24 },
+    valveBtn: { x: 1030, y: 362, w: 124, h: 32 },
+    driftBtn: { x: 1168, y: 362, w: 72, h: 32 },
+    leverRect: { x: 954, y: 324, w: 58, h: 72 },
 
     leftPressure: 112.4, // kPa
     rightPressure: 91.8, // kPa
@@ -594,6 +599,12 @@
     draggingSide: null,  // 'left' | 'right' | null
     hoveredControl: null,
     wavePhase: 0,
+    leverAngle: -0.45,   // -0.45 = open/up, +0.45 = pulled/equalizing
+    leftValveAngle: 0,
+    rightValveAngle: 0,
+    feedbackText: '',
+    feedbackTimer: 0,
+    nearbyMachine: null, // 'left' | 'right' | null
 
     reset() {
       this.leftPressure = 112.4;
@@ -604,6 +615,34 @@
       this.stabilizeFlash = 0;
       this.equalizing = false;
       this.draggingSide = null;
+      this.leverAngle = -0.45;
+      this.leftValveAngle = 0;
+      this.rightValveAngle = 0;
+      this.feedbackText = '';
+      this.feedbackTimer = 0;
+    },
+
+    showFeedback(text) {
+      this.feedbackText = text;
+      this.feedbackTimer = 1.1;
+    },
+
+    adjustPressure(side, delta) {
+      this.equalizing = false;
+      if (side === 'left') {
+        this.leftPressure = this.clampPressure(this.leftPressure + delta);
+        this.leftValveAngle += delta * 0.25;
+        this.showFeedback(`TANK L ${delta > 0 ? '+' : ''}${delta.toFixed(1)} kPa`);
+      } else {
+        this.rightPressure = this.clampPressure(this.rightPressure + delta);
+        this.rightValveAngle += delta * 0.25;
+        this.showFeedback(`TANK R ${delta > 0 ? '+' : ''}${delta.toFixed(1)} kPa`);
+      }
+    },
+
+    toggleEqualize() {
+      this.equalizing = !this.equalizing;
+      this.showFeedback(this.equalizing ? 'EQUALIZING...' : 'VALVE CLOSED');
     },
 
     triggerDrift() {
@@ -628,19 +667,40 @@
       return (this.leftPressure + this.rightPressure) * 0.5;
     },
 
-    update(dt) {
+    update(dt, player) {
       this.wavePhase += dt * 4.2;
+      this.feedbackTimer = Math.max(0, this.feedbackTimer - dt);
 
-      // Smooth equalization when holding/clicking the equalize valve
+      // Determine if the explorer is near an interactive tank machine
+      if (player) {
+        const lcx = Tanks.left.x + Tanks.left.w * 0.5;
+        const rcx = Tanks.right.x + Tanks.right.w * 0.5;
+        if (Math.abs(player.x - lcx) < 85 && Math.abs(player.y - Tanks.left.y) < 70) {
+          this.nearbyMachine = 'left';
+        } else if (Math.abs(player.x - rcx) < 85 && Math.abs(player.y - Tanks.right.y) < 70) {
+          this.nearbyMachine = 'right';
+        } else {
+          this.nearbyMachine = null;
+        }
+      }
+
+      // Smoothly animate equalization lever angle
+      const targetLever = this.equalizing ? 0.48 : -0.45;
+      this.leverAngle += (targetLever - this.leverAngle) * Math.min(1, dt * 10);
+
+      // Smooth equalization when valve/lever is engaged
       if (this.equalizing) {
         const avg = this.getAveragePressure();
         const rate = 2.8 * dt;
         this.leftPressure += (avg - this.leftPressure) * Math.min(1, rate);
         this.rightPressure += (avg - this.rightPressure) * Math.min(1, rate);
+        this.leftValveAngle += dt * 4.5;
+        this.rightValveAngle -= dt * 4.5;
         if (this.getDelta() < 0.15) {
           this.leftPressure = avg;
           this.rightPressure = avg;
           this.equalizing = false;
+          this.showFeedback('TANKS BALANCED');
         }
       }
 
@@ -667,12 +727,29 @@
     },
 
     handlePointerDown(x, y) {
-      if (this.hitTest(this.valveBtn, x, y)) {
-        this.equalizing = true;
+      if (this.hitTest(this.valveBtn, x, y) || this.hitTest(this.leverRect, x, y)) {
+        this.toggleEqualize();
+        return true;
+      }
+      if (this.hitTest(this.leftMinusBtn, x, y)) {
+        this.adjustPressure('left', -2.5);
+        return true;
+      }
+      if (this.hitTest(this.leftPlusBtn, x, y)) {
+        this.adjustPressure('left', 2.5);
+        return true;
+      }
+      if (this.hitTest(this.rightMinusBtn, x, y)) {
+        this.adjustPressure('right', -2.5);
+        return true;
+      }
+      if (this.hitTest(this.rightPlusBtn, x, y)) {
+        this.adjustPressure('right', 2.5);
         return true;
       }
       if (this.hitTest(this.driftBtn, x, y)) {
         this.triggerDrift();
+        this.showFeedback('PRESSURE DRIFT');
         return true;
       }
       if (this.hitTest(this.leftCol, x, y)) {
@@ -696,10 +773,19 @@
         return;
       }
       if (this.hitTest(this.valveBtn, x, y)) this.hoveredControl = 'valve';
+      else if (this.hitTest(this.leverRect, x, y)) this.hoveredControl = 'lever';
+      else if (this.hitTest(this.leftMinusBtn, x, y)) this.hoveredControl = 'leftMinus';
+      else if (this.hitTest(this.leftPlusBtn, x, y)) this.hoveredControl = 'leftPlus';
+      else if (this.hitTest(this.rightMinusBtn, x, y)) this.hoveredControl = 'rightMinus';
+      else if (this.hitTest(this.rightPlusBtn, x, y)) this.hoveredControl = 'rightPlus';
       else if (this.hitTest(this.driftBtn, x, y)) this.hoveredControl = 'drift';
       else if (this.hitTest(this.leftCol, x, y)) this.hoveredControl = 'left';
       else if (this.hitTest(this.rightCol, x, y)) this.hoveredControl = 'right';
       else this.hoveredControl = null;
+
+      if (Renderer.canvas) {
+        Renderer.canvas.style.cursor = this.hoveredControl ? 'pointer' : 'default';
+      }
     },
 
     handlePointerUp() {
@@ -1050,10 +1136,52 @@
           ctx.fillStyle = status === 'critical' ? '#fca5a5' : '#fde68a';
           ctx.fillText(status === 'critical' ? '▲ CRITICAL' : '▲ WARNING', tank.x + tank.w * 0.5, topY - 36);
         }
+
+        // Rotating interactive valve wheel on front of tank
+        const isLeft = tank.label === 'TANK L';
+        const wheelAngle = isLeft ? m.leftValveAngle : m.rightValveAngle;
+        const wx = tank.x + tank.w * 0.5;
+        const wy = tank.y - 26;
+        ctx.save();
+        ctx.translate(wx, wy);
+        ctx.rotate(wheelAngle);
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-9, 0);
+        ctx.lineTo(9, 0);
+        ctx.moveTo(0, -9);
+        ctx.lineTo(0, 9);
+        ctx.stroke();
+        ctx.restore();
       };
 
       drawTank(left, m.leftPressure);
       drawTank(right, m.rightPressure);
+
+      // Contextual proximity prompt (prevents accidental interaction)
+      if (m.nearbyMachine) {
+        const target = m.nearbyMachine === 'left' ? left : right;
+        const label = m.nearbyMachine === 'left' ? 'TANK L' : 'TANK R';
+        const px = target.x + target.w * 0.5;
+        const py = target.y - target.h - 58;
+        ctx.fillStyle = 'rgba(7, 17, 29, 0.88)';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.roundRect(px - 104, py - 14, 208, 28, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText(`[Q / E] Adjust ${label}  ·  [F] Equalize`, px, py);
+      }
+
       ctx.restore();
     },
 
@@ -1264,6 +1392,52 @@
       ctx.fillText(`${m.leftPressure.toFixed(1)}`, leftCx, leftCol.y - 7);
       ctx.fillText(`${m.rightPressure.toFixed(1)}`, rightCx, rightCol.y - 7);
 
+      // Pressure adjustment buttons (- / +) below each column
+      const drawAdjustBtn = (rect, symbol, hoverKey) => {
+        const hovered = m.hoveredControl === hoverKey;
+        ctx.fillStyle = hovered ? '#38bdf8' : 'rgba(15, 29, 46, 0.9)';
+        ctx.strokeStyle = hovered ? '#e0f2fe' : 'rgba(125, 211, 252, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '700 14px ui-monospace, Menlo, monospace';
+        ctx.fillStyle = hovered ? '#04101c' : '#e0f2fe';
+        ctx.fillText(symbol, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5 + 0.5);
+      };
+      drawAdjustBtn(m.leftMinusBtn, '−', 'leftMinus');
+      drawAdjustBtn(m.leftPlusBtn, '+', 'leftPlus');
+      drawAdjustBtn(m.rightMinusBtn, '−', 'rightMinus');
+      drawAdjustBtn(m.rightPlusBtn, '+', 'rightPlus');
+
+      // Animated Equalization Lever on left side of control deck
+      const lPivotX = m.leverRect.x + 28;
+      const lPivotY = m.leverRect.y + 48;
+      ctx.save();
+      ctx.fillStyle = '#0f2942';
+      ctx.strokeStyle = m.hoveredControl === 'lever' ? '#7dd3fc' : 'rgba(125, 211, 252, 0.35)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(lPivotX - 18, lPivotY - 6, 36, 16, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.translate(lPivotX, lPivotY);
+      ctx.rotate(m.leverAngle);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -34);
+      ctx.stroke();
+      ctx.fillStyle = m.equalizing ? '#38bdf8' : '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(0, -36, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
       // Equalize Valve Button
       ctx.fillStyle = m.equalizing
         ? '#7dd3fc'
@@ -1279,7 +1453,14 @@
 
       ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = m.equalizing || m.hoveredControl === 'valve' ? '#04101c' : '#e0f2fe';
-      ctx.fillText('EQUALIZE', valveBtn.x + valveBtn.w * 0.5, valveBtn.y + valveBtn.h * 0.5 + 0.5);
+      ctx.fillText(m.equalizing ? 'EQUALIZING' : 'EQUALIZE', valveBtn.x + valveBtn.w * 0.5, valveBtn.y + valveBtn.h * 0.5 + 0.5);
+
+      // Visual feedback toast inside manometer panel
+      if (m.feedbackTimer > 0 && m.feedbackText) {
+        ctx.font = '700 10px ui-monospace, Menlo, monospace';
+        ctx.fillStyle = `rgba(125, 211, 252, ${Math.min(1, m.feedbackTimer)})`;
+        ctx.fillText(m.feedbackText, panel.x + panel.w * 0.5 + 24, valveBtn.y - 16);
+      }
 
       // Drift / Test Button
       ctx.fillStyle = m.hoveredControl === 'drift'
@@ -1952,6 +2133,18 @@
             event.preventDefault();
             actions.togglePause();
           }
+          return;
+        }
+
+        // Proximity-gated keyboard controls (prevents accidental interactions)
+        if (StateManager.is(GameState.PLAYING) && Manometer.nearbyMachine) {
+          if (key === 'q') {
+            Manometer.adjustPressure(Manometer.nearbyMachine, -2.5);
+          } else if (key === 'e') {
+            Manometer.adjustPressure(Manometer.nearbyMachine, 2.5);
+          } else if (key === 'f' && !isRepeat) {
+            Manometer.toggleEqualize();
+          }
         }
       });
 
@@ -2088,7 +2281,7 @@
       if (StateManager.is(GameState.PLAYING)) {
         World.update(dt);
         Player.update(dt, Input);
-        Manometer.update(dt);
+        Manometer.update(dt, Player);
         Tanks.update(dt, Manometer);
         this.telemetry.altitude = Math.max(0, 560 - Player.y);
         this.telemetry.pressure = Manometer.getAveragePressure();
