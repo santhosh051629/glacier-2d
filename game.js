@@ -501,6 +501,173 @@
   };
 
   /* -------------------------------------------------------------------------
+   * Procedural Web Audio Helper (Hazard Warning Sounds)
+   * ---------------------------------------------------------------------- */
+  const Sound = {
+    ctx: null,
+
+    ensureContext() {
+      if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    },
+
+    playCrackWarning() {
+      this.ensureContext();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.16);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.19);
+    },
+
+    playCollapse() {
+      this.ensureContext();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(120, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.35);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.4);
+    },
+  };
+
+  /* -------------------------------------------------------------------------
+   * Dynamic Shearing Snow Cornice Hazards
+   * ---------------------------------------------------------------------- */
+  const Cornices = {
+    items: [],
+    debris: [],
+    hitFlash: 0,
+
+    init() {
+      // Staggered, predictable overhanging cornices (fair warning before every drop)
+      this.items = [
+        { x: 355, y: 122, w: 96, cycle: 9.0, timer: 2.0, state: 'accumulating', warningDuration: 2.2, crackPlayed: false, shakeX: 0 },
+        { x: 575, y: 108, w: 108, cycle: 10.5, timer: 5.5, state: 'accumulating', warningDuration: 2.2, crackPlayed: false, shakeX: 0 },
+        { x: 785, y: 118, w: 98, cycle: 9.5, timer: 8.0, state: 'accumulating', warningDuration: 2.2, crackPlayed: false, shakeX: 0 },
+      ];
+      this.debris = [];
+      this.hitFlash = 0;
+    },
+
+    reset() {
+      this.init();
+    },
+
+    update(dt, player) {
+      this.hitFlash = Math.max(0, this.hitFlash - dt);
+
+      for (const c of this.items) {
+        c.timer += dt;
+
+        if (c.state === 'accumulating') {
+          c.shakeX = 0;
+          if (c.timer >= c.cycle - c.warningDuration) {
+            c.state = 'cracking';
+            c.crackPlayed = false;
+          }
+        } else if (c.state === 'cracking') {
+          if (!c.crackPlayed) {
+            Sound.playCrackWarning();
+            c.crackPlayed = true;
+          }
+          c.shakeX = Math.sin(c.timer * 48) * 3.5;
+
+          // Trickle warning snow dust
+          if (Math.random() < 0.35) {
+            this.debris.push({
+              x: c.x + Math.random() * c.w,
+              y: c.y + 18,
+              vx: (Math.random() - 0.5) * 18,
+              vy: 40 + Math.random() * 40,
+              r: 2 + Math.random() * 2.5,
+              rot: 0,
+              vrot: 0,
+              dangerous: false,
+            });
+          }
+
+          if (c.timer >= c.cycle) {
+            c.state = 'cooldown';
+            c.timer = 0;
+            c.shakeX = 0;
+            Sound.playCollapse();
+            this.spawnCollapseDebris(c);
+          }
+        } else if (c.state === 'cooldown') {
+          if (c.timer >= 2.2) {
+            c.state = 'accumulating';
+            c.timer = 0;
+          }
+        }
+      }
+
+      // Update falling snow & ice chunks + check collision with player
+      for (let i = this.debris.length - 1; i >= 0; i -= 1) {
+        const d = this.debris[i];
+        d.vy += (d.dangerous ? 680 : 180) * dt;
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.rot += d.vrot * dt;
+
+        if (d.dangerous && player) {
+          const hitX = Math.abs(d.x - player.x) < d.r + player.width * 0.45;
+          const hitY = d.y + d.r > player.y - player.height && d.y - d.r < player.y;
+          if (hitX && hitY) {
+            this.debris.splice(i, 1);
+            this.hitFlash = 0.45;
+            player.spawnPuffs(8, 1.3);
+            player.vx = (player.x < d.x ? -1 : 1) * 190;
+            player.vy = -210;
+            player.grounded = false;
+            continue;
+          }
+        }
+
+        if (d.y > CONFIG.LOGICAL_HEIGHT + 40) {
+          this.debris.splice(i, 1);
+        }
+      }
+    },
+
+    spawnCollapseDebris(c) {
+      const count = 7;
+      for (let i = 0; i < count; i += 1) {
+        this.debris.push({
+          x: c.x + (c.w / count) * (i + 0.5),
+          y: c.y + 12,
+          vx: (Math.random() - 0.5) * 45,
+          vy: 40 + Math.random() * 75,
+          r: 8 + Math.random() * 8,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 5,
+          dangerous: true,
+        });
+      }
+    },
+  };
+
+  /* -------------------------------------------------------------------------
    * Rotating Spotlight Visibility System
    * ---------------------------------------------------------------------- */
   const Spotlight = {
@@ -1059,6 +1226,11 @@
       // 6. Dynamic & static ice platforms and narrow crevasse bridges
       this.drawDynamicPlatforms(ctx);
 
+      // 6b. Dynamic shearing snow cornices & falling ice debris
+      if (state !== GameState.START) {
+        this.drawCornices(ctx, Cornices);
+      }
+
       // 7. Playable alpine explorer character
       if (state !== GameState.START) {
         this.drawPlayer(ctx, Player);
@@ -1084,6 +1256,12 @@
         if (Tanks.blowoutActive) {
           this.drawBlowoutBanner(ctx, w, Tanks.blowoutTimer);
         }
+      }
+
+      // Subtle red hit vignette when struck by falling ice debris
+      if (Cornices.hitFlash > 0) {
+        ctx.fillStyle = `rgba(239, 68, 68, ${Cornices.hitFlash * 0.45})`;
+        ctx.fillRect(0, 0, w, h);
       }
 
       if (state === GameState.GAME_OVER) {
@@ -1346,6 +1524,90 @@
       ctx.fillText(`PLAYER ${spot.playerVisible ? '● LIT' : '○ DIM'}`, 30, 81);
       ctx.fillStyle = spot.manometerVisible ? '#7dd3fc' : '#64748b';
       ctx.fillText(`GAUGE ${spot.manometerVisible ? '● LIT' : '○ DIM'}`, 134, 81);
+      ctx.restore();
+    },
+
+    drawCornices(ctx, cornices) {
+      ctx.save();
+
+      for (const c of cornices.items) {
+        const progress = c.state === 'accumulating'
+          ? Math.max(0, Math.min(1, c.timer / Math.max(0.1, c.cycle - c.warningDuration)))
+          : c.state === 'cracking'
+            ? 1
+            : 0;
+        const x = c.x + c.shakeX;
+        const y = c.y;
+
+        // Overhead snow cornice shelf silhouette
+        ctx.fillStyle = c.state === 'cracking' ? '#bae6fd' : '#64748b';
+        ctx.beginPath();
+        ctx.moveTo(x - 10, y);
+        ctx.lineTo(x + c.w + 10, y);
+        ctx.lineTo(x + c.w, y + 18);
+        ctx.lineTo(x + c.w * 0.65, y + 26);
+        ctx.lineTo(x + c.w * 0.25, y + 22);
+        ctx.lineTo(x, y + 16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Snow accumulation bar
+        ctx.fillStyle = 'rgba(7, 17, 29, 0.75)';
+        ctx.fillRect(x, y - 10, c.w, 5);
+        ctx.fillStyle = c.state === 'cracking' ? '#fbbf24' : '#38bdf8';
+        ctx.fillRect(x, y - 10, c.w * progress, 5);
+
+        // Cracking ice warning lines & indicator triangle
+        if (c.state === 'cracking') {
+          ctx.strokeStyle = '#fef3c7';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x + c.w * 0.3, y);
+          ctx.lineTo(x + c.w * 0.36, y + 12);
+          ctx.lineTo(x + c.w * 0.28, y + 22);
+          ctx.moveTo(x + c.w * 0.72, y);
+          ctx.lineTo(x + c.w * 0.66, y + 14);
+          ctx.lineTo(x + c.w * 0.74, y + 24);
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = '#fde68a';
+          ctx.fillText('▲ FALLING ICE', x + c.w * 0.5, y - 18);
+
+          // Faint vertical drop zone guide so player can react fairly
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.08)';
+          ctx.fillRect(x, y + 24, c.w, CONFIG.LOGICAL_HEIGHT - y - 24);
+        }
+      }
+
+      // Draw falling snow dust and dangerous jagged ice chunks
+      for (const d of cornices.debris) {
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.rot);
+        if (d.dangerous) {
+          ctx.fillStyle = '#7dd3fc';
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(-d.r, -d.r * 0.4);
+          ctx.lineTo(0, -d.r);
+          ctx.lineTo(d.r, -d.r * 0.2);
+          ctx.lineTo(d.r * 0.6, d.r);
+          ctx.lineTo(-d.r * 0.7, d.r * 0.8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.7)';
+          ctx.beginPath();
+          ctx.arc(0, 0, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       ctx.restore();
     },
 
@@ -2360,6 +2622,7 @@
 
     init() {
       World.init();
+      Cornices.init();
       Environment.init();
       Renderer.init();
 
@@ -2373,6 +2636,7 @@
           if (StateManager.is(GameState.GAME_OVER)) {
             Manometer.reset();
             Tanks.reset();
+            Cornices.reset();
             Spotlight.reset();
             World.resetDynamic();
             Player.reset();
@@ -2426,6 +2690,7 @@
 
       if (StateManager.is(GameState.PLAYING)) {
         World.update(dt);
+        Cornices.update(dt, Player);
         Player.update(dt, Input);
         Manometer.update(dt, Player);
         Tanks.update(dt, Manometer);
