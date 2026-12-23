@@ -105,12 +105,13 @@
   const HUD = {
     elements: {
       root: document.getElementById('hud'),
+      level: document.getElementById('hud-level'),
+      safety: document.getElementById('hud-safety'),
       pressureA: document.getElementById('hud-pressure-a'),
       pressureB: document.getElementById('hud-pressure-b'),
       balance: document.getElementById('hud-balance'),
-      stability: document.getElementById('hud-stability'),
       objective: document.getElementById('hud-objective'),
-      fps: document.getElementById('hud-fps'),
+      hazard: document.getElementById('hud-hazard'),
       pauseBtn: document.getElementById('pause-btn'),
       startScreen: document.getElementById('start-screen'),
       pauseScreen: document.getElementById('pause-screen'),
@@ -3102,6 +3103,11 @@ const Input = {
       Sound.ensureContext();
       Sound.toggleMute();
     });
+    const restartBtn = document.getElementById('restart-btn');
+    if (restartBtn) restartBtn.addEventListener('click', () => {
+      Sound.ensureContext();
+      loadLevel(Level2.active ? 2 : 1);
+    });
     const volSlider = document.getElementById('volume-slider');
     if (volSlider) volSlider.addEventListener('input', (e) => {
       Sound.ensureContext();
@@ -3319,11 +3325,20 @@ const Game = {
         pressureA: Manometer.leftPressure,
         pressureB: Manometer.rightPressure,
         balanced: Level2.active ? (Manometer.stabilized && Level2.sysB.stabilized) : Manometer.stabilized,
-        stability: Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2)),
         objective: Level2.active
           ? (Level2.complete ? 'L2 DONE' : `L2 · ${((Manometer.stabilized ? 1 : 0) + (Level2.sysB.stabilized ? 1 : 0))}/2`)
           : (Level1.complete ? 'COMPLETE' : `${Level1.step + 1} / 5`),
       });
+      if (HUD.elements.level) HUD.elements.level.textContent = Level2.active ? 'L2' : 'L1';
+      if (HUD.elements.safety) {
+        const s = Tanks.blowoutActive ? 'CRITICAL' : Math.max(Manometer.leftPressure, Manometer.rightPressure) >= Tanks.WARNING_THRESHOLD ? 'CAUTION' : 'SAFE';
+        HUD.elements.safety.textContent = s;
+        HUD.elements.safety.style.color = s === 'CRITICAL' ? '#f87171' : s === 'CAUTION' ? '#fbbf24' : '#38bdf8';
+      }
+      if (HUD.elements.hazard) {
+        HUD.elements.hazard.textContent = Tanks.blowoutActive ? `${Tanks.blowoutTimer.toFixed(1)}s` : 'CLEAR';
+        HUD.elements.hazard.style.color = Tanks.blowoutActive ? '#f87171' : '#94a3b8';
+      }
     }
   },
 };

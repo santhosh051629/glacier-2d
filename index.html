@@ -11,15 +11,23 @@
     <div id="game-stage" class="game-stage">
       <canvas id="game-canvas" aria-label="Glacier Manometer game canvas"></canvas>
 
-      <!-- Basic HUD (shown when not on the start screen) -->
+      <!-- Frosted-Glass Game HUD -->
       <header id="hud" class="hud hidden" aria-live="polite">
         <div class="hud-group">
           <div class="hud-item">
-            <span class="hud-label">Pressure A</span>
+            <span class="hud-label">Level</span>
+            <span id="hud-level" class="hud-value hud-accent">L1</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">Safety</span>
+            <span id="hud-safety" class="hud-value">SAFE</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">Tank A</span>
             <span id="hud-pressure-a" class="hud-value">112.4 kPa</span>
           </div>
           <div class="hud-item">
-            <span class="hud-label">Pressure B</span>
+            <span class="hud-label">Tank B</span>
             <span id="hud-pressure-b" class="hud-value">91.8 kPa</span>
           </div>
           <div class="hud-item">
@@ -27,26 +35,19 @@
             <span id="hud-balance" class="hud-value hud-accent">UNBALANCED</span>
           </div>
           <div class="hud-item">
-            <span class="hud-label">Stability</span>
-            <span id="hud-stability" class="hud-value">59%</span>
-          </div>
-          <div class="hud-item">
             <span class="hud-label">Objective</span>
             <span id="hud-objective" class="hud-value">1 / 5</span>
           </div>
+          <div class="hud-item">
+            <span class="hud-label">Hazard</span>
+            <span id="hud-hazard" class="hud-value">CLEAR</span>
+          </div>
         </div>
         <div class="hud-group hud-right">
-          <div class="hud-item">
-            <span class="hud-label">FPS</span>
-            <span id="hud-fps" class="hud-value">60</span>
-          </div>
-          <input id="volume-slider" type="range" min="0" max="1" step="0.05" value="0.6" aria-label="Master Volume" style="width:64px;pointer-events:auto;cursor:pointer;" />
-          <button id="mute-btn" class="hud-btn" type="button" title="Toggle Mute (M)">
-            Mute
-          </button>
-          <button id="pause-btn" class="hud-btn" type="button" title="Toggle Pause (P / Esc)">
-            Pause
-          </button>
+          <input id="volume-slider" type="range" min="0" max="1" step="0.05" value="0.6" aria-label="Master Volume" class="hud-slider" />
+          <button id="mute-btn" class="hud-btn" type="button" title="Toggle Mute">Mute</button>
+          <button id="restart-btn" class="hud-btn" type="button" title="Restart Level">Restart</button>
+          <button id="pause-btn" class="hud-btn" type="button" title="Toggle Pause (P / Esc)">Pause</button>
         </div>
       </header>
 
