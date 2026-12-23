@@ -71,7 +71,28 @@
     PLAYING: 'PLAYING',
     PAUSED: 'PAUSED',
     GAME_OVER: 'GAME_OVER',
+    VICTORY: 'VICTORY',
   });
+
+  function triggerGameOver(reason) {
+    if (!StateManager.is(GameState.PLAYING)) return;
+    const reasonEl = document.getElementById('gameover-reason');
+    if (reasonEl) reasonEl.textContent = reason;
+    StateManager.set(GameState.GAME_OVER);
+  }
+
+  function triggerVictory(levelLabel, heading, reason, hasNext) {
+    if (!StateManager.is(GameState.PLAYING)) return;
+    const lvlEl = document.getElementById('victory-level');
+    const headEl = document.getElementById('victory-heading');
+    const reasonEl = document.getElementById('victory-reason');
+    const nextBtn = document.getElementById('next-level-btn');
+    if (lvlEl) lvlEl.textContent = levelLabel;
+    if (headEl) headEl.textContent = heading;
+    if (reasonEl) reasonEl.textContent = reason;
+    if (nextBtn) nextBtn.classList.toggle('hidden', !hasNext);
+    StateManager.set(GameState.VICTORY);
+  }
 
   /* -------------------------------------------------------------------------
    * State Manager
@@ -115,13 +136,17 @@
       pauseBtn: document.getElementById('pause-btn'),
       startScreen: document.getElementById('start-screen'),
       pauseScreen: document.getElementById('pause-screen'),
+      gameOverScreen: document.getElementById('gameover-screen'),
+      victoryScreen: document.getElementById('victory-screen'),
     },
 
     syncVisibility(state) {
-      const { root, startScreen, pauseScreen, pauseBtn } = this.elements;
+      const { root, startScreen, pauseScreen, gameOverScreen, victoryScreen, pauseBtn } = this.elements;
 
       startScreen.classList.toggle('hidden', state !== GameState.START);
       pauseScreen.classList.toggle('hidden', state !== GameState.PAUSED);
+      if (gameOverScreen) gameOverScreen.classList.toggle('hidden', state !== GameState.GAME_OVER);
+      if (victoryScreen) victoryScreen.classList.toggle('hidden', state !== GameState.VICTORY);
       root.classList.toggle('hidden', state === GameState.START);
 
       pauseBtn.textContent = state === GameState.PAUSED ? 'Resume' : 'Pause';
@@ -485,11 +510,10 @@
         }
       }
 
-      // Falling detection & respawn
+      // Falling into a deep crevasse triggers Game Over
       if (this.y > CONFIG.LOGICAL_HEIGHT + 80) {
-        World.resetDynamic();
-        this.reset();
-        this.spawnPuffs(8, 1.2);
+        Sound.playBlowout();
+        triggerGameOver('The explorer fell into a deep glacier crevasse.');
       }
 
       // Animation state machine
@@ -628,6 +652,13 @@
           if (this.stableHold >= 1.8) {
             this.complete = true;
             Level1.spawnCelebration(manometerA);
+            Sound.playLevelComplete();
+            triggerVictory(
+              Level2.name,
+              'LEVEL 2 COMPLETE',
+              'Both manometer systems are stabilized and all objectives are complete.',
+              false
+            );
           }
         } else {
           this.stableHold = 0;
@@ -758,6 +789,13 @@
           this.step = 5;
           this.complete = true;
           this.spawnCelebration(manometer);
+          Sound.playLevelComplete();
+          triggerVictory(
+            Level1.name,
+            'LEVEL 1 COMPLETE',
+            'Both linked pressure tanks are equalized and stabilized.',
+            true
+          );
         }
       } else {
         this.stableHold = 0;
@@ -1014,9 +1052,8 @@ const Cornices = {
           this.debris.splice(i, 1);
           this.hitFlash = 0.45;
           player.spawnPuffs(8, 1.3);
-          player.vx = (player.x < d.x ? -1 : 1) * 190;
-          player.vy = -210;
-          player.grounded = false;
+          Sound.playBlowout();
+          triggerGameOver('Struck by falling ice debris from a shearing snow cornice.');
           continue;
         }
       }
@@ -1166,7 +1203,8 @@ const Tanks = {
       } else {
         this.blowoutTimer = Math.max(0, this.blowoutTimer - dt);
         if (this.blowoutTimer <= 0) {
-          StateManager.set(GameState.GAME_OVER);
+          Sound.playBlowout();
+          triggerGameOver('Pressure exceeded the safe limit and triggered a tank blowout.');
         }
       }
     } else {
@@ -3107,7 +3145,30 @@ const Input = {
     if (restartBtn) restartBtn.addEventListener('click', () => {
       Sound.ensureContext();
       loadLevel(Level2.active ? 2 : 1);
+      StateManager.set(GameState.PLAYING);
     });
+    const goRestart = document.getElementById('gameover-restart-btn');
+    if (goRestart) goRestart.addEventListener('click', () => {
+      Sound.ensureContext();
+      loadLevel(Level2.active ? 2 : 1);
+      StateManager.set(GameState.PLAYING);
+    });
+    const goMenu = document.getElementById('gameover-menu-btn');
+    if (goMenu) goMenu.addEventListener('click', actions.returnToMenu);
+    const nextBtn = document.getElementById('next-level-btn');
+    if (nextBtn) nextBtn.addEventListener('click', () => {
+      Sound.ensureContext();
+      loadLevel(2);
+      StateManager.set(GameState.PLAYING);
+    });
+    const vicRestart = document.getElementById('victory-restart-btn');
+    if (vicRestart) vicRestart.addEventListener('click', () => {
+      Sound.ensureContext();
+      loadLevel(Level2.active ? 2 : 1);
+      StateManager.set(GameState.PLAYING);
+    });
+    const vicMenu = document.getElementById('victory-menu-btn');
+    if (vicMenu) vicMenu.addEventListener('click', actions.returnToMenu);
     const volSlider = document.getElementById('volume-slider');
     if (volSlider) volSlider.addEventListener('input', (e) => {
       Sound.ensureContext();
