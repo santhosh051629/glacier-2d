@@ -30,6 +30,8 @@ body {
   color: var(--ice-bright);
   font-family: var(--font-sans);
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .viewport {
@@ -58,6 +60,10 @@ body {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Frosted-Glass Game HUD */
@@ -256,4 +262,50 @@ kbd {
 
 .hidden {
   display: none;
+}
+
+
+/* Touch controls */
+.touch-controls {
+  display: none;
+  position: absolute;
+  inset: auto 0 1rem;
+  z-index: 12;
+  align-items: end;
+  justify-content: space-between;
+  padding: 0 1rem;
+  pointer-events: none;
+  touch-action: none;
+}
+.touch-movement { display: flex; gap: 0.65rem; }
+.touch-btn {
+  width: clamp(48px, 9vw, 68px);
+  height: clamp(48px, 9vw, 68px);
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  border-radius: 14px;
+  background: rgba(5, 18, 32, 0.78);
+  color: #e0f2fe;
+  font: 800 1rem var(--font-sans);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.35), inset 0 0 18px rgba(56, 189, 248, 0.1);
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.touch-btn:active { background: rgba(56, 189, 248, 0.42); transform: scale(0.96); }
+.touch-jump { width: clamp(62px, 12vw, 82px); border-radius: 50%; font-size: 0.78rem; }
+@media (hover: none), (pointer: coarse) {
+  .touch-controls { display: flex; }
+  .game-stage { border-radius: 0; }
+  .viewport { padding: 0; }
+}
+@media (max-width: 700px) {
+  .hud { align-items: flex-start; flex-wrap: wrap; gap: 0.35rem; padding: 0.35rem 0.5rem; }
+  .hud-group { gap: 0.55rem; flex-wrap: wrap; }
+  .hud-label { font-size: 0.48rem; }
+  .hud-value { font-size: 0.62rem; }
+  .hud-btn { padding: 0.28rem 0.45rem; font-size: 0.58rem; }
+  .hud-slider { width: 42px; }
+  .overlay-card { padding: 1.4rem 1rem; }
+  .game-title { letter-spacing: 0.07em; }
 }

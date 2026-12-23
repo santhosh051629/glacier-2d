@@ -11,6 +11,15 @@
     <div id="game-stage" class="game-stage">
       <canvas id="game-canvas" aria-label="Glacier Manometer game canvas"></canvas>
 
+      <!-- Touch controls are hidden on desktop and shown on touch-sized layouts. -->
+      <nav class="touch-controls" aria-label="Touch movement controls">
+        <div class="touch-movement">
+          <button class="touch-btn" type="button" data-game-key="a" aria-label="Move left">◀</button>
+          <button class="touch-btn" type="button" data-game-key="d" aria-label="Move right">▶</button>
+        </div>
+        <button id="touch-jump" class="touch-btn touch-jump" type="button" aria-label="Jump">JUMP</button>
+      </nav>
+
       <!-- Frosted-Glass Game HUD -->
       <header id="hud" class="hud hidden" aria-live="polite">
         <div class="hud-group">
@@ -58,7 +67,7 @@
           <h1 class="game-title">GLACIER MANOMETER</h1>
           <p class="subtitle">Monitor pressure. Survive the ridge.</p>
           <button id="start-btn" class="primary-btn" type="button">Start</button>
-          <p class="hint">Press <kbd>Enter</kbd> or <kbd>Space</kbd> to begin</p>
+          <p class="hint">WASD / Arrow keys to move · Space to jump · Mouse or touch to operate valves</p>
         </div>
       </section>
 
