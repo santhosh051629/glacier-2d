@@ -72,6 +72,33 @@
           </div>
         </div>
       </section>
+
+      <!-- Game Over Overlay -->
+      <section id="gameover-screen" class="overlay hidden" aria-label="Game over screen">
+        <div class="overlay-card">
+          <p class="eyebrow" style="color:#f87171;">Mission Failed</p>
+          <h2 class="overlay-heading">GAME OVER</h2>
+          <p id="gameover-reason" class="subtitle">Pressure blowout occurred.</p>
+          <div class="overlay-actions">
+            <button id="gameover-restart-btn" class="primary-btn" type="button">Restart</button>
+            <button id="gameover-menu-btn" class="secondary-btn" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Victory Overlay -->
+      <section id="victory-screen" class="overlay hidden" aria-label="Victory screen">
+        <div class="overlay-card">
+          <p id="victory-level" class="eyebrow">Level Complete</p>
+          <h2 id="victory-heading" class="overlay-heading">VICTORY</h2>
+          <p id="victory-reason" class="subtitle">All pressure systems stabilized.</p>
+          <div class="overlay-actions">
+            <button id="next-level-btn" class="primary-btn" type="button">Next Level</button>
+            <button id="victory-restart-btn" class="secondary-btn" type="button">Restart</button>
+            <button id="victory-menu-btn" class="secondary-btn" type="button">Main Menu</button>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
