@@ -501,6 +501,71 @@
   };
 
   /* -------------------------------------------------------------------------
+   * Level 1: Glacier Training Chamber (Guided Tutorial)
+   * ---------------------------------------------------------------------- */
+  const Level1 = {
+    name: 'GLACIER TRAINING CHAMBER',
+    active: true,
+    cornicesEnabled: false,
+    step: 0, // 0: move, 1: jump, 2: approach/adjust, 3: equalize, 4: stabilize, 5: complete
+    movedDist: 0,
+    lastPlayerX: 165,
+    jumped: false,
+    stableHold: 0,
+    complete: false,
+
+    messages: [
+      'Move with A / D or ← / → to explore the ice shelf.',
+      'Press SPACE to jump onto a platform or bridge.',
+      'Approach TANK L / R or click the U-tube manometer to inspect pressure.',
+      'Click EQUALIZE (or press F near a tank) to balance both columns.',
+      'Keep ΔP ≤ 0.6 kPa to stabilize both linked tanks!',
+      'LEVEL 1 COMPLETE — Both tanks are balanced and stabilized.',
+    ],
+
+    reset() {
+      this.step = 0;
+      this.movedDist = 0;
+      this.lastPlayerX = Player.x;
+      this.jumped = false;
+      this.stableHold = 0;
+      this.complete = false;
+    },
+
+    update(dt, player, manometer) {
+      if (!this.active || this.complete) return;
+
+      // Track horizontal movement distance
+      this.movedDist += Math.abs(player.x - this.lastPlayerX);
+      this.lastPlayerX = player.x;
+
+      if (!player.grounded && player.vy < -100) {
+        this.jumped = true;
+      }
+
+      if (this.step === 0 && this.movedDist > 90) {
+        this.step = 1;
+      } else if (this.step === 1 && this.jumped) {
+        this.step = 2;
+      } else if (this.step === 2 && (manometer.nearbyMachine || manometer.draggingSide || manometer.feedbackTimer > 0)) {
+        this.step = 3;
+      } else if (this.step === 3 && (manometer.equalizing || manometer.stabilized)) {
+        this.step = 4;
+      } else if (this.step === 4) {
+        if (manometer.stabilized) {
+          this.stableHold += dt;
+          if (this.stableHold >= 1.5) {
+            this.step = 5;
+            this.complete = true;
+          }
+        } else {
+          this.stableHold = 0;
+        }
+      }
+    },
+  };
+
+  /* -------------------------------------------------------------------------
    * Procedural Web Audio Helper (Hazard Warning Sounds)
    * ---------------------------------------------------------------------- */
   const Sound = {
@@ -1226,8 +1291,8 @@
       // 6. Dynamic & static ice platforms and narrow crevasse bridges
       this.drawDynamicPlatforms(ctx);
 
-      // 6b. Dynamic shearing snow cornices & falling ice debris
-      if (state !== GameState.START) {
+      // 6b. Dynamic shearing snow cornices (disabled during Level 1 tutorial)
+      if (state !== GameState.START && Level1.cornicesEnabled) {
         this.drawCornices(ctx, Cornices);
       }
 
@@ -1253,8 +1318,14 @@
 
       if (state === GameState.PLAYING) {
         this.drawPlayingHint(ctx, w, h);
-        if (Tanks.blowoutActive) {
+        if (Level1.active) {
+          this.drawTutorialBanner(ctx, w, Level1);
+        }
+        if (Tanks.blowoutActive && !Level1.complete) {
           this.drawBlowoutBanner(ctx, w, Tanks.blowoutTimer);
+        }
+        if (Level1.complete) {
+          this.drawLevelCompleteBanner(ctx, w, h);
         }
       }
 
@@ -1608,6 +1679,63 @@
         ctx.restore();
       }
 
+      ctx.restore();
+    },
+
+    drawTutorialBanner(ctx, w, lvl) {
+      if (lvl.complete) return;
+      const msg = lvl.messages[lvl.step] || '';
+      ctx.save();
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.84)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.5 - 245, 58, 490, 52, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(`LEVEL 1: ${lvl.name}  ·  STEP ${lvl.step + 1} / 5`, w * 0.5, 74);
+
+      ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillText(msg, w * 0.5, 95);
+      ctx.restore();
+    },
+
+    drawLevelCompleteBanner(ctx, w, h) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(4, 12, 22, 0.7)';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.92)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.5 - 230, h * 0.5 - 82, 460, 164, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(Level1.name, w * 0.5, h * 0.5 - 46);
+
+      ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillText('LEVEL 1 COMPLETE', w * 0.5, h * 0.5 - 8);
+
+      ctx.font = '500 14px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText('Both pressure tanks are equalized and stabilized.', w * 0.5, h * 0.5 + 26);
+
+      ctx.font = '600 12px ui-monospace, Menlo, monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('Press Enter or Space to replay', w * 0.5, h * 0.5 + 56);
       ctx.restore();
     },
 
@@ -2535,6 +2663,20 @@
           return;
         }
 
+        if (StateManager.is(GameState.PLAYING) && Level1.complete) {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            Manometer.reset();
+            Tanks.reset();
+            Cornices.reset();
+            Spotlight.reset();
+            World.resetDynamic();
+            Player.reset();
+            Level1.reset();
+          }
+          return;
+        }
+
         if (event.key === 'Escape' || key === 'p') {
           if (StateManager.is(GameState.PLAYING) || StateManager.is(GameState.PAUSED)) {
             event.preventDefault();
@@ -2640,6 +2782,7 @@
             Spotlight.reset();
             World.resetDynamic();
             Player.reset();
+            Level1.reset();
           }
           StateManager.set(GameState.PLAYING);
         },
@@ -2690,11 +2833,14 @@
 
       if (StateManager.is(GameState.PLAYING)) {
         World.update(dt);
-        Cornices.update(dt, Player);
+        if (Level1.cornicesEnabled) {
+          Cornices.update(dt, Player);
+        }
         Player.update(dt, Input);
         Manometer.update(dt, Player);
         Tanks.update(dt, Manometer);
         Spotlight.update(dt, Player, Manometer);
+        Level1.update(dt, Player, Manometer);
         this.telemetry.altitude = Math.max(0, 560 - Player.y);
         this.telemetry.pressure = Manometer.getAveragePressure();
         this.telemetry.integrity = Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2));
