@@ -105,10 +105,11 @@
   const HUD = {
     elements: {
       root: document.getElementById('hud'),
-      pressure: document.getElementById('hud-pressure'),
-      altitude: document.getElementById('hud-altitude'),
-      integrity: document.getElementById('hud-integrity'),
-      state: document.getElementById('hud-state'),
+      pressureA: document.getElementById('hud-pressure-a'),
+      pressureB: document.getElementById('hud-pressure-b'),
+      balance: document.getElementById('hud-balance'),
+      stability: document.getElementById('hud-stability'),
+      objective: document.getElementById('hud-objective'),
       fps: document.getElementById('hud-fps'),
       pauseBtn: document.getElementById('pause-btn'),
       startScreen: document.getElementById('start-screen'),
@@ -116,27 +117,33 @@
     },
 
     syncVisibility(state) {
-      const { root, startScreen, pauseScreen, state: stateLabel, pauseBtn } = this.elements;
+      const { root, startScreen, pauseScreen, pauseBtn } = this.elements;
 
       startScreen.classList.toggle('hidden', state !== GameState.START);
       pauseScreen.classList.toggle('hidden', state !== GameState.PAUSED);
       root.classList.toggle('hidden', state === GameState.START);
 
-      stateLabel.textContent = state;
       pauseBtn.textContent = state === GameState.PAUSED ? 'Resume' : 'Pause';
     },
 
-    updateTelemetry({ pressure, altitude, integrity, fps }) {
-      if (pressure !== undefined) {
-        this.elements.pressure.textContent = `${pressure.toFixed(1)} kPa`;
+    updateTelemetry({ pressureA, pressureB, balanced, stability, objective, fps }) {
+      if (pressureA !== undefined && this.elements.pressureA) {
+        this.elements.pressureA.textContent = `${pressureA.toFixed(1)} kPa`;
       }
-      if (altitude !== undefined) {
-        this.elements.altitude.textContent = `${Math.round(altitude)} m`;
+      if (pressureB !== undefined && this.elements.pressureB) {
+        this.elements.pressureB.textContent = `${pressureB.toFixed(1)} kPa`;
       }
-      if (integrity !== undefined) {
-        this.elements.integrity.textContent = `${Math.round(integrity)}%`;
+      if (balanced !== undefined && this.elements.balance) {
+        this.elements.balance.textContent = balanced ? 'BALANCED' : 'UNBALANCED';
+        this.elements.balance.style.color = balanced ? '#38bdf8' : '#fbbf24';
       }
-      if (fps !== undefined) {
+      if (stability !== undefined && this.elements.stability) {
+        this.elements.stability.textContent = `${Math.round(stability)}%`;
+      }
+      if (objective !== undefined && this.elements.objective) {
+        this.elements.objective.textContent = objective;
+      }
+      if (fps !== undefined && this.elements.fps) {
         this.elements.fps.textContent = String(Math.round(fps));
       }
     },
@@ -513,6 +520,7 @@
     jumped: false,
     stableHold: 0,
     complete: false,
+    celebrationParticles: [],
 
     messages: [
       'Move with A / D or ← / → to explore the ice shelf.',
@@ -530,10 +538,41 @@
       this.jumped = false;
       this.stableHold = 0;
       this.complete = false;
+      this.celebrationParticles = [];
+    },
+
+    spawnCelebration(manometer) {
+      const cx = manometer.panel.x + manometer.panel.w * 0.5;
+      const cy = manometer.panel.y + manometer.panel.h * 0.5;
+      for (let i = 0; i < 36; i += 1) {
+        const ang = (Math.PI * 2 * i) / 36 + (Math.random() - 0.5) * 0.2;
+        const speed = 90 + Math.random() * 190;
+        this.celebrationParticles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * speed,
+          vy: Math.sin(ang) * speed - 40,
+          r: 2 + Math.random() * 3.5,
+          life: 1.1 + Math.random() * 0.7,
+          maxLife: 1.8,
+        });
+      }
     },
 
     update(dt, player, manometer) {
-      if (!this.active || this.complete) return;
+      if (!this.active) return;
+
+      // Update celebration sparks
+      for (let i = this.celebrationParticles.length - 1; i >= 0; i -= 1) {
+        const sp = this.celebrationParticles[i];
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vy += 180 * dt;
+        sp.life -= dt;
+        if (sp.life <= 0) this.celebrationParticles.splice(i, 1);
+      }
+
+      if (this.complete) return;
 
       // Track horizontal movement distance
       this.movedDist += Math.abs(player.x - this.lastPlayerX);
@@ -557,6 +596,7 @@
           if (this.stableHold >= 1.5) {
             this.step = 5;
             this.complete = true;
+            this.spawnCelebration(manometer);
           }
         } else {
           this.stableHold = 0;
@@ -1711,13 +1751,25 @@
       ctx.fillStyle = 'rgba(4, 12, 22, 0.7)';
       ctx.fillRect(0, 0, w, h);
 
-      ctx.fillStyle = 'rgba(7, 17, 29, 0.92)';
+      // Satisfying celebration spark burst
+      for (const sp of Level1.celebrationParticles) {
+        const alpha = Math.max(0, sp.life / sp.maxLife);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(125, 211, 252, ${alpha})`;
+        ctx.fill();
+      }
+
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = 'rgba(7, 17, 29, 0.94)';
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.roundRect(w * 0.5 - 230, h * 0.5 - 82, 460, 164, 12);
       ctx.fill();
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1795,11 +1847,15 @@
       ctx.fillStyle = '#7dd3fc';
       ctx.fillText('GLACIER MANOMETER', panel.x + 16, panel.y + 20);
 
-      // Status pill
+      // Glowing status pill
+      ctx.save();
       ctx.textAlign = 'right';
       ctx.font = '700 10px ui-monospace, Menlo, monospace';
+      ctx.shadowColor = m.stabilized ? '#38bdf8' : '#fbbf24';
+      ctx.shadowBlur = 10;
       ctx.fillStyle = m.stabilized ? '#38bdf8' : '#fbbf24';
       ctx.fillText(m.stabilized ? '● STABILIZED' : '● UNBALANCED', panel.x + panel.w - 16, panel.y + 20);
+      ctx.restore();
 
       // Divider
       ctx.strokeStyle = 'rgba(125, 211, 252, 0.14)';
@@ -1861,6 +1917,25 @@
       };
       drawMeniscus(leftCol, leftLevel, 0);
       drawMeniscus(rightCol, rightLevel, 1.8);
+
+      // Subtle rising pressure micro-bubbles inside columns
+      ctx.fillStyle = 'rgba(240, 249, 255, 0.45)';
+      for (let i = 0; i < 4; i += 1) {
+        const bxL = leftCol.x + 10 + ((i * 9) % (leftCol.w - 16));
+        const byL = uBottomY - ((m.wavePhase * 12 + i * 38) % Math.max(20, uBottomY - leftLevel));
+        if (byL > leftLevel + 4) {
+          ctx.beginPath();
+          ctx.arc(bxL, byL, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const bxR = rightCol.x + 10 + ((i * 11) % (rightCol.w - 16));
+        const byR = uBottomY - ((m.wavePhase * 14 + i * 44) % Math.max(20, uBottomY - rightLevel));
+        if (byR > rightLevel + 4) {
+          ctx.beginPath();
+          ctx.arc(bxR, byR, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
       ctx.restore();
 
       // Target balance dashed line
@@ -2841,10 +2916,13 @@
         Tanks.update(dt, Manometer);
         Spotlight.update(dt, Player, Manometer);
         Level1.update(dt, Player, Manometer);
-        this.telemetry.altitude = Math.max(0, 560 - Player.y);
-        this.telemetry.pressure = Manometer.getAveragePressure();
-        this.telemetry.integrity = Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2));
-        HUD.updateTelemetry(this.telemetry);
+        HUD.updateTelemetry({
+          pressureA: Manometer.leftPressure,
+          pressureB: Manometer.rightPressure,
+          balanced: Manometer.stabilized,
+          stability: Math.max(0, Math.min(100, 100 - Manometer.getDelta() * 2)),
+          objective: Level1.complete ? 'COMPLETE' : `${Level1.step + 1} / 5`,
+        });
       }
     },
   };
