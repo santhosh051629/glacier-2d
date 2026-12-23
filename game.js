@@ -550,6 +550,7 @@
     spawnPuffs(count, intensity) {
       for (let i = 0; i < count; i += 1) {
         const dir = Math.random() < 0.5 ? -1 : 1;
+        if (this.puffs.length >= 48) this.puffs.shift();
         this.puffs.push({
           x: this.x + (Math.random() - 0.5) * 14,
           y: this.y - 2,
@@ -1009,7 +1010,7 @@ const Cornices = {
         c.shakeX = Math.sin(c.timer * 48) * 3.5;
 
         // Trickle warning snow dust
-        if (Math.random() < 0.35) {
+        if (Math.random() < 0.35 && this.debris.length < 90) {
           this.debris.push({
             x: c.x + Math.random() * c.w,
             y: c.y + 18,
@@ -1577,9 +1578,16 @@ const Renderer = {
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
-    this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
-    this.scale = this.canvas.width / CONFIG.LOGICAL_WIDTH;
+    const pixelWidth = Math.max(1, Math.round(rect.width * dpr));
+    const pixelHeight = Math.max(1, Math.round(rect.height * dpr));
+    if (this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight) {
+      this.canvas.width = pixelWidth;
+      this.canvas.height = pixelHeight;
+    }
+    // Keep the 16:9 logical world proportional on every display.
+    this.scaleX = pixelWidth / CONFIG.LOGICAL_WIDTH;
+    this.scaleY = pixelHeight / CONFIG.LOGICAL_HEIGHT;
+    this.scale = Math.min(this.scaleX, this.scaleY);
   },
 
   render(env, state) {
@@ -1588,7 +1596,7 @@ const Renderer = {
     const h = CONFIG.LOGICAL_HEIGHT;
 
     ctx.save();
-    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    ctx.setTransform(this.scaleX || this.scale, 0, 0, this.scaleY || this.scale, 0, 0);
 
     // 1. Sky, stars & subtle glacial aurora
     this.drawSky(ctx, w, h);
@@ -3102,10 +3110,21 @@ const Renderer = {
   },
 
   drawSnow(ctx, particles) {
+    // Batch particles by a small alpha palette to reduce per-particle state changes.
+    const buckets = [[], [], [], []];
     for (const p of particles) {
+      const bucket = Math.min(3, Math.max(0, Math.round(p.alpha * 3)));
+      buckets[bucket].push(p);
+    }
+    for (let i = 0; i < buckets.length; i += 1) {
+      const batch = buckets[i];
+      if (!batch.length) continue;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(224, 242, 254, ${p.alpha})`;
+      for (const p of batch) {
+        ctx.moveTo(p.x + p.radius, p.y);
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = `rgba(224, 242, 254, ${i / 3})`;
       ctx.fill();
     }
   },
@@ -3127,6 +3146,7 @@ const Renderer = {
 const Input = {
   keys: new Set(),
   jumpQueued: false,
+  touchPointers: new Map(),
 
   init(actions) {
     document.getElementById('start-btn').addEventListener('click', () => {
@@ -3174,6 +3194,36 @@ const Input = {
       Sound.ensureContext();
       Sound.setVolume(parseFloat(e.target.value));
     });
+
+    // Pointer-based controls work with touch, pen and mouse without scrolling the page.
+    document.querySelectorAll('[data-game-key]').forEach((button) => {
+      const key = button.dataset.gameKey;
+      const press = (event) => {
+        event.preventDefault();
+        if (button.setPointerCapture) button.setPointerCapture(event.pointerId);
+        this.keys.add(key);
+        this.touchPointers.set(event.pointerId, key);
+      };
+      const release = (event) => {
+        event.preventDefault();
+        const heldKey = this.touchPointers.get(event.pointerId);
+        if (heldKey) {
+          this.keys.delete(heldKey);
+          this.touchPointers.delete(event.pointerId);
+        }
+      };
+      button.addEventListener('pointerdown', press);
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointercancel', release);
+      button.addEventListener('lostpointercapture', release);
+    });
+    const jumpButton = document.getElementById('touch-jump');
+    if (jumpButton) {
+      jumpButton.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        this.jumpQueued = true;
+      });
+    }
 
     window.addEventListener('keydown', (event) => {
       const key = event.key.toLowerCase();
@@ -3250,6 +3300,8 @@ const Input = {
 
     canvas.addEventListener('pointerdown', (event) => {
       if (!StateManager.is(GameState.PLAYING)) return;
+      event.preventDefault();
+      if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
       const pt = toLogical(event);
       if (Level2.handlePointerDown(pt.x, pt.y)) return;
       Manometer.handlePointerDown(pt.x, pt.y);
@@ -3261,7 +3313,11 @@ const Input = {
       Manometer.handlePointerMove(pt.x, pt.y);
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', () => Manometer.handlePointerUp());
+    window.addEventListener('pointercancel', () => Manometer.handlePointerUp());
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.touchPointers.clear();
       Manometer.handlePointerUp();
     });
   },
